@@ -32,7 +32,7 @@ const running = ref(false),
   saved = ref(false),
   ai = ref(false),
   learn = ref(false),
-  limit = ref(2),
+  limit = ref(0),
   cap = ref(5),
   calls = ref(0),
   clicks = ref(0),
@@ -48,6 +48,12 @@ let epoch = 0,
   timer: any,
   waiting = 0;
 const hit = computed(() => frame.value?.hit);
+let review = false;
+const rejected: number[][] = [];
+function overlapsRejected([x,y,w,h]: number[]) {
+  return rejected.some(([a,b,c,d]) =>
+    x < a+c && a < x+w && y < b+d && b < y+h);
+}
 const area = computed(() => {
   let { w, h } = frame.value,
     [x, y, a, b] = hit.value.rect;
@@ -128,15 +134,39 @@ async function credential(op: string) {
     log(e);
   }
 }
-async function stop(reason = "已停止") {
+function pauseMessage(reason: string) {
+  let advice = "请解锁手机，检查任务页面是否正常，确认按钮未被遮挡。";
+  if (reason.includes("前台")) {
+    advice = "请解锁手机，切回已绑定的应用并打开任务页面。切换应用后，abbot 会暂停以避免误点。";
+  } else if (/ADB|设备|授权|连接/.test(reason)) {
+    advice = "请检查 USB 数据线和手机调试授权，然后在控制台点击「刷新」并重新绑定设备。";
+  } else if (/竖屏|尺寸/.test(reason)) {
+    advice = "请将手机恢复竖屏，并重新绑定任务页面。";
+  } else if (/AI|DeepSeek/.test(reason)) {
+    advice = "请先核对手机画面。如需云端辅助，请检查「智能识别」中的连接和请求上限。";
+  }
+  return [reason, advice, "确认后不会自动点击。处理完毕后，请手动点击「开始任务」。"].join("\n\n");
+}
+async function stop(reason = "已停止", notify = true) {
   running.value = false;
   candidate.value = false;
   clearTimeout(timer);
-  status.value = reason;
+  status.value = notify ? "任务已暂停" : reason;
   busy.value = true;
-  epoch = await invoke("reset");
-  busy.value = false;
   log(reason);
+  try {
+    epoch = await invoke("reset");
+  } finally {
+    if (notify) {
+      const message = pauseMessage(reason);
+      try {
+        await invoke("pause_alert", { message });
+      } catch {
+        window.alert("abbot · 任务已暂停\n\n" + message);
+      }
+    }
+    busy.value = false;
+  }
 }
 function schedule(ms = 1600) {
   if (running.value) timer = setTimeout(() => scan(true), ms);
@@ -145,7 +175,8 @@ async function start() {
   epoch = await invoke("reset");
   running.value = true;
   clicks.value = scans.value = calls.value = miss = fails = waiting = 0;
-  next = 0;
+  review = false;
+  rejected.length = 0;
   code = "";
   status.value = "运行中";
   scan(true);
@@ -154,14 +185,18 @@ async function scan(auto: boolean) {
   let cloud=false;
   let e = epoch;
   try {
-    cloud =
-      auto &&
-      ai.value &&
-      miss >= 3 &&
-      Date.now() > next &&
-      calls.value < Math.min(cap.value, 30);
-    if (cloud) next = Date.now() + 30000;
-    const f = await run("scan", cloud, code);
+    const eligible = ai.value && calls.value < Math.min(cap.value, 30);
+    if (auto && review) {
+      if (!eligible) return stop("无法复核：AI 未启用或请求次数已用完");
+      if (Date.now() < next) {
+        status.value = "等待 AI 复核";
+        schedule(next - Date.now());
+        return;
+      }
+      status.value = "AI 正在复核";
+    }
+    cloud = auto && eligible && (review || miss >= 3) && Date.now() >= next;
+    const f = await run(auto && review ? "review" : "scan", cloud, code);
     if (e != epoch || (auto && !running.value)) return;
     frame.value = f;
     scans.value++;
@@ -179,6 +214,7 @@ async function scan(auto: boolean) {
     }
     if(auto)status.value="运行中";
     if (f.used) {
+      next = Date.now() + 30000;
       calls.value++;
       code = f.code;
       log("DeepSeek 已分析当前页面");
@@ -192,12 +228,23 @@ async function scan(auto: boolean) {
       return;
     }
     if (!hit.value) {
+      if (review) return stop("AI 未找到可安全点击的新目标，已暂停");
+      if (miss === 2) log(eligible ? "连续三次未匹配，下一轮可用时请求 AI" : "连续三次未匹配，AI 未启用或次数已用完");
       if (++miss >= 25) return stop("持续未识别，已暂停");
       waiting = 0;
       schedule();
       return;
     }
     miss = 0;
+    if (overlapsRejected(hit.value.rect)) {
+      if (f.used || review) return stop("AI 建议与本次失败区域重叠，已暂停");
+      review = true;
+      log("跳过本次任务中点击无效的位置，重新复核");
+      schedule();
+      return;
+    }
+    review = false;
+    log(`${f.used ? "AI" : "本地"}识别到${actions[hit.value.action]}，匹配度 ${Math.round(hit.value.score*100)}%`);
     if (f.confirm) {
       candidate.value = true;
       status.value = "等待确认";
@@ -209,12 +256,13 @@ async function scan(auto: boolean) {
     if (!auto) {log(err);return}
     if (e != epoch || !running.value) return;
     log(err);
-    if (String(err).includes("前台") || ++fails >= 4)
-      return stop("请检查设备或服务");
+    if (/前台|竖屏/.test(String(err))) return stop(String(err));
     if (cloud) {
+      next = Date.now() + 30000;
       calls.value++;
-      ai.value = false;
+      if (review) return stop("AI 复核失败，未重复点击");
     }
+    if (++fails >= 4) return stop("连续四次识别失败：" + String(err));
     schedule(1000 * 2 ** fails);
   }
 }
@@ -225,21 +273,28 @@ async function tap() {
   await new Promise((r) => setTimeout(r, 1450));
   if (!running.value || e != epoch) return;
   try {
-    const result = await run("tap", learn.value);
+    const result = await run("tap", ai.value && learn.value);
     if (e != epoch) return;
     log(result);
+    if (result === "点击效果未确认") {
+      rejected.push([...hit.value.rect]);
+      if (rejected.length >= 2) return stop("两次点击效果未确认，已暂停");
+      review = true;
+      log("已排除失败区域，准备重新截图复核");
+      schedule(300);
+      return;
+    }
     if (result.startsWith("已点击")) {
       clicks.value++;
       waiting = 0;
       await library();
       if (limit.value && clicks.value >= limit.value)
-        return stop("已达点击上限");
+        return stop("已达点击上限", false);
     } else if (++waiting >= 20) return stop("长时间未确认目标");
     schedule();
   } catch (err) {
-    if (e == epoch) {
-      log(err);
-      stop("请核对手机画面");
+    if (e == epoch && running.value) {
+      await stop(String(err));
     }
   }
 }
@@ -356,7 +411,7 @@ onMounted(async () => {
                 @click="start"
               >
                 <Play />开始任务</button
-              ><button @click="stop()" :disabled="!running">
+              ><button @click="stop('已停止', false)" :disabled="!running">
                 <Square />停止
               </button>
             </div>
@@ -379,7 +434,7 @@ onMounted(async () => {
       <section v-if="page == 2">
         <h3>DeepSeek Flash</h3>
         <p>
-          启用后，连续三次未识别时会将整张手机截图缩小并发送至
+          启用后，连续三次未识别或点击效果未确认时，会将整张手机截图缩小并发送至
           DeepSeek。每次至少间隔 30 秒，候选操作需确认。可能产生 API 费用。
         </p>
         <div class="row">

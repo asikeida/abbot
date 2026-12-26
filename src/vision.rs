@@ -34,8 +34,8 @@ fn corr(s: &GrayImage, t: &GrayImage, x: u32, y: u32, step: usize) -> f32 {
     let (mut a, mut b, mut aa, mut bb, mut ab, mut n) = (0., 0., 0., 0., 0., 0.);
     for j in (1..t.height() - 1).step_by(step) {
         for i in (1..t.width() - 1).step_by(step) {
-            let u = s.as_raw()[((y + j) * s.width() + x + i) as usize] as f32;
-            let v = t.as_raw()[(j * t.width() + i) as usize] as f32;
+            let u = s.as_raw()[((y + j) * s.width() + x + i) as usize] as f64;
+            let v = t.as_raw()[(j * t.width() + i) as usize] as f64;
             a += u;
             b += v;
             aa += u * u;
@@ -44,12 +44,58 @@ fn corr(s: &GrayImage, t: &GrayImage, x: u32, y: u32, step: usize) -> f32 {
             n += 1.;
         }
     }
-    let d = (n * aa - a * a) * (n * bb - b * b);
-    if d <= 1. {
-        0.
-    } else {
-        (n * ab - a * b) / d.sqrt()
+    let (u, v) = (n * aa - a * a, n * bb - b * b);
+    // Require at least four gray levels of standard deviation in both patches.
+    if n < 4. || u < 16. * n * n || v < 16. * n * n {
+        return 0.;
     }
+    let score = (n * ab - a * b) / (u * v).sqrt();
+    if score.is_finite() && score.abs() <= 1.000001 { score.clamp(-1., 1.) as f32 } else { 0. }
+}
+
+// The success label is an anchor, never a tap target. Search only immediately
+// to its right, using the central glyph from the built-in close template.
+pub fn adjacent_close(s: &GrayImage, label: &Hit) -> Option<Hit> {
+    let [x, y, w, h] = label.rect;
+    let glyph = image::imageops::crop_imm(&builtin()[5].1, 32, 28, 36, 36).to_image();
+    let mut best = None;
+    let mut score = 0.78;
+    for k in [50, 60, 70, 80, 90, 100] {
+        let size = h * k / 100;
+        if size < 10 { continue; }
+        let t = resize(&glyph, size, size, Triangle);
+        for cy in (y+h/5)..=(y+4*h/5) {
+            for cx in (x+w+size/2)..=(x+w+h*3/2).min(s.width()) {
+                let (left, top) = (cx-size/2, cy.saturating_sub(size/2));
+                if left+size > s.width() || top+size > s.height() {continue}
+                let r = corr(s, &t, left, top, 2);
+                if r > score {
+                    score = r;
+                    best = Some(Hit {action:"close".into(), rect:[left,top,size,size], score:r.min(label.score)});
+                }
+            }
+        }
+    }
+    best
+}
+
+#[test]
+fn pale_background_is_not_a_button() {
+    let mut flat = GrayImage::from_pixel(1080, 2400, image::Luma([246]));
+    for (i, pixel) in flat.iter_mut().enumerate() { *pixel += (i % 3) as u8; }
+    assert!(locate(&flat, &builtin()).is_none());
+}
+
+#[test]
+fn requires_cross_beside_label() {
+    let mut s = GrayImage::new(1080,2400);
+    let ts = builtin();
+    image::imageops::replace(&mut s,&ts[4].1,789,129);
+    let label = locate(&s,&ts).unwrap();
+    assert!(adjacent_close(&s,&label).is_none());
+    image::imageops::replace(&mut s,&ts[5].1,934,109);
+    let [x,y,w,h] = adjacent_close(&s,&label).unwrap().rect;
+    assert!((x+w/2).abs_diff(984)<4 && (y+h/2).abs_diff(155)<4);
 }
 pub fn locate(s: &GrayImage, templates: &[(&str, GrayImage)]) -> Option<Hit> {
     let h = (s.height() * 360 / s.width()).max(1);
@@ -245,4 +291,18 @@ fn overlay_and_countdown_block_background_claim() {
         assert_eq!(blocked(&overlay).as_deref(), Some(name));
         assert!(!verify(&overlay, &s, &hit));
     }
+}
+
+#[test]
+#[ignore = "set ABBOT_PREVIEW to the 455x980 screenshot with a marked false positive"]
+fn preview_sample() {
+    let raw = image::open(std::env::var("ABBOT_PREVIEW").unwrap()).unwrap().into_luma8();
+    let img = resize(&image::imageops::crop_imm(&raw,8,0,438,974).to_image(),1080,2400,Triangle);
+    assert!(blocked(&img).is_none());
+    let label = locate(&img,&builtin()).unwrap();
+    eprintln!("{label:?}");
+    let hit = adjacent_close(&img,&label).unwrap();
+    eprintln!("{hit:?}");
+    let [x,y,w,h] = hit.rect;
+    assert!((x+w/2).abs_diff(981)<10 && (y+h/2).abs_diff(140)<10);
 }
