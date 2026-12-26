@@ -16,7 +16,11 @@ pub async fn credential(op: String, key: String) -> Result<bool, String> {
                 .delete_credential()
                 .map(|_| false)
                 .map_err(|e| e.to_string()),
-            "status" => Ok(e.get_password().is_ok()),
+            "status" => match e.get_password() {
+                Ok(value) => Ok(value.trim().len() > 10),
+                Err(keyring::Error::NoEntry) => Ok(false),
+                Err(_) => Err("无法读取系统凭据库，请检查是否已解锁".into()),
+            },
             "test" => {
                 request(None)?;
                 Ok(true)

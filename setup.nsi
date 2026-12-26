@@ -1,16 +1,16 @@
 ﻿Unicode true
-Name "abbot"
-OutFile "release/abbot-2.1.0-Setup-x64.exe"
+Name "汽水畅行助手"
+OutFile "release/汽水畅行助手-2.1.1-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\abbot"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !define MUI_ICON "app\abbot.ico"
 !define MUI_UNICON "app\abbot.ico"
-VIProductVersion "2.1.0.0"
-VIAddVersionKey "ProductName" "abbot"
-VIAddVersionKey "FileDescription" "abbot Setup"
-VIAddVersionKey "FileVersion" "2.1.0"
-VIAddVersionKey "LegalCopyright" "abbot"
+VIProductVersion "2.1.1.0"
+VIAddVersionKey "ProductName" "汽水畅行助手"
+VIAddVersionKey "FileDescription" "汽水畅行助手安装程序"
+VIAddVersionKey "FileVersion" "2.1.1"
+VIAddVersionKey "LegalCopyright" "汽水畅行助手"
 !include "MUI2.nsh"
 !include "x64.nsh"
 !insertmacro MUI_PAGE_INSTFILES
@@ -26,19 +26,21 @@ ${EndIf}
 SetRegView 64
 SetOutPath "$INSTDIR\runtime"
 File "app\abbot.exe"
+Delete "$DESKTOP\abbot.lnk"
+Delete "$SMPROGRAMS\abbot.lnk"
 File "app\abbot.ico"
 SetOutPath "$INSTDIR\runtime\platform-tools"
 SetOverwrite ifnewer
 File "app\platform-tools\*"
 SetOverwrite on
 SetOutPath "$INSTDIR\runtime"
-CreateShortcut "$DESKTOP\abbot.lnk" "$INSTDIR\runtime\abbot.exe" "" "$INSTDIR\runtime\abbot.ico" 0
-CreateShortcut "$SMPROGRAMS\abbot.lnk" "$INSTDIR\runtime\abbot.exe" "" "$INSTDIR\runtime\abbot.ico" 0
+CreateShortcut "$DESKTOP\汽水畅行助手.lnk" "$INSTDIR\runtime\abbot.exe" "" "$INSTDIR\runtime\abbot.ico" 0
+CreateShortcut "$SMPROGRAMS\汽水畅行助手.lnk" "$INSTDIR\runtime\abbot.exe" "" "$INSTDIR\runtime\abbot.ico" 0
 WriteUninstaller "$INSTDIR\Uninstall.exe"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayName" "abbot"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayName" "汽水畅行助手"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayIcon" "$INSTDIR\runtime\abbot.ico"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayVersion" "2.1.0"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayVersion" "2.1.1"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "InstallLocation" "$INSTDIR"
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "NoModify" 1
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "NoRepair" 1
@@ -53,7 +55,7 @@ retry:
 System::Call 'kernel32::CreateFileW(w "$INSTDIR\runtime\abbot.exe", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
 StrCmp $0 -1 0 unlocked
 IfFileExists "$INSTDIR\runtime\abbot.exe" 0 cleanup
-MessageBox MB_RETRYCANCEL "请先关闭 abbot，再点重试。" IDRETRY retry
+MessageBox MB_RETRYCANCEL "请先关闭汽水畅行助手，再点重试。" IDRETRY retry
 Abort
 unlocked:
 System::Call 'kernel32::CloseHandle(p r0)'
@@ -67,8 +69,8 @@ IfFileExists "$INSTDIR\runtime\*.*" 0 finished
 MessageBox MB_RETRYCANCEL "部分文件仍被占用。请关闭相关程序后重试，或重启电脑后再次卸载。" IDRETRY retry
 Abort
 finished:
-Delete "$DESKTOP\abbot.lnk"
-Delete "$SMPROGRAMS\abbot.lnk"
+Delete "$DESKTOP\汽水畅行助手.lnk"
+Delete "$SMPROGRAMS\汽水畅行助手.lnk"
 DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot"
 Delete "$INSTDIR\Uninstall.exe"
 RMDir "$INSTDIR"

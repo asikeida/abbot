@@ -1,13 +1,13 @@
 {
-  "productName": "abbot",
-  "version": "2.1.0",
+  "productName": "汽水畅行助手",
+  "version": "2.1.1",
   "identifier": "app.abbot.desktop",
   "build": { "frontendDist": "dist" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "abbot",
+        "title": "汽水畅行助手",
         "width": 860,
         "height": 620,
         "minWidth": 760,

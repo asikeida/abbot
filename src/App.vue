@@ -185,15 +185,27 @@ async function poll(switchUsb = false) {
   }
 }
 const feedback = ref("");
+const credentialState = ref("正在检查");
+async function openSettings() {
+  modal.value = "设置";
+  if (!running.value) await credential("status");
+}
 async function credential(op: string) {
   busy.value = true;
+  if (op === "status") credentialState.value = "正在检查";
   try {
     saved.value = await invoke("credential", { op, key: key.value.trim() });
+    credentialState.value = saved.value ? "已保存 · 未验证可用性" : "未配置";
     if (!saved.value) ai.value = false;
     key.value = "";
     feedback.value =
       op === "save" ? "密钥已保存" : op === "clear" ? "密钥已移除" : "";
   } catch (err) {
+    if (op === "status") {
+      credentialState.value = "读取失败";
+      saved.value = false;
+      ai.value = false;
+    }
     feedback.value = String(err);
   } finally {
     busy.value = false;
@@ -224,7 +236,7 @@ async function quit() {
 function pauseMessage(reason: string) {
   let advice = "请解锁手机，检查任务页面是否正常，确认按钮未被遮挡。";
   if (reason.includes("前台")) {
-    advice = "请解锁手机，切回汽水音乐。切换应用后，abbot 会暂停以避免误点。";
+    advice = "请解锁手机，切回汽水音乐。切换应用后，助手会暂停以避免误点。";
   } else if (/ADB|设备|授权|连接/.test(reason)) {
     advice = "请检查 USB 数据线和手机调试授权，等待设备自动重连。";
   } else if (/竖屏|尺寸/.test(reason)) {
@@ -256,7 +268,7 @@ async function stop(reason = "已停止", notify = true) {
       try {
         await invoke("pause_alert", { message });
       } catch {
-        window.alert("abbot · 任务已暂停\n\n" + message);
+        window.alert("汽水畅行助手 · 任务已暂停\n\n" + message);
       }
     }
     busy.value = false;
@@ -488,12 +500,14 @@ onMounted(async () => {
   <main @contextmenu.prevent>
     <div class="shell" :inert="!!modal">
       <header @mousedown.self.left="win('drag')" @dblclick.self="win('max')">
-        <img class="logo" src="../Abbot.svg" alt="" /><strong>abbot</strong>
+        <img class="logo" src="../Abbot.svg" alt="" /><strong
+          >汽水畅行助手</strong
+        >
         <button
           id="settings"
           title="设置"
           :disabled="busy"
-          @click="modal = '设置'"
+          @click="openSettings"
         >
           <Settings /></button
         ><i />
@@ -555,7 +569,9 @@ onMounted(async () => {
               </div>
             </div>
             <div class="stats">
-              <div>
+              <div
+                title="识别到领取成功，点击右侧叉号后成功提示消失，且未出现加载或倒计时，计为一次。实际权益以汽水音乐为准。"
+              >
                 已完成次数<b>{{ clicks }}</b>
               </div>
               <div>
@@ -645,21 +661,37 @@ onMounted(async () => {
               id="ai"
               type="checkbox"
               v-model="ai"
-              :disabled="running || !saved"
+              :disabled="running || busy || !saved"
             />
           </div>
-          <label>DeepSeek API Key</label>
+          <div class="between key-status">
+            <label for="api-key">DeepSeek API Key</label>
+            <span role="status" :class="{ stored: saved && !busy }">{{
+              credentialState
+            }}</span>
+          </div>
           <div class="row">
             <input
               type="password"
+              id="api-key"
               v-model="key"
               :disabled="running || busy"
-              @change="key.trim().length > 10 && credential('save')"
-              :placeholder="saved ? '已保存在系统凭据库' : '输入后自动保存'"
+              @input="feedback = ''"
+              @keydown.enter.prevent="key.trim() && credential('save')"
+              :placeholder="
+                saved ? '留空保留原密钥，输入可替换' : '请输入 DeepSeek API Key'
+              "
               autocomplete="off"
               @contextmenu.stop
             /><button
-              v-if="saved"
+              v-if="key.trim()"
+              class="primary"
+              :disabled="running || busy"
+              @click="credential('save')"
+            >
+              {{ saved ? "替换" : "保存" }}</button
+            ><button
+              v-else-if="saved"
               :disabled="running || busy"
               @click="credential('clear')"
             >
@@ -711,9 +743,9 @@ onMounted(async () => {
                 ? "请输入范围内的整数"
                 : running
                   ? "请先停止任务再调整设置"
-                  : "设置自动保存"
+                  : "密钥需单独保存，其他设置自动保存"
             }}
-            · abbot 2.1.0</small
+            · 汽水畅行助手 2.1.1</small
           >
         </template>
         <div v-else-if="modal === '日志详情'" class="logs more">

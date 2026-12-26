@@ -1,4 +1,4 @@
-# abbot 2.1 · Android 桌面助手
+# 汽水畅行助手 2.1.1 · Android 桌面助手
 
 Windows x64 需要 WebView2 Runtime。Linux x86_64 需要 GTK 3 和 WebKitGTK 4.1。优先使用程序同目录的 platform-tools，否则从 PATH 查找 ADB。
 
@@ -7,7 +7,7 @@ Windows x64 需要 WebView2 Runtime。Linux x86_64 需要 GTK 3 和 WebKitGTK 4.
 1. 连接一台已开启 USB 调试的 Android 手机并授权。应用约每 2.2 秒自动检测设备并在本机预览屏幕。连接多台时优先保留当前设备，否则使用第一台就绪设备。请核对预览和型号。
 2. 保持解锁和竖屏，点击「开始任务」。程序会打开汽水音乐（com.luna.music），在主页查找「免费听」及导航特征，不依赖天数。已在任务页面时从当前页面继续。一次领取完成前最多尝试进入三次。
 3. 绿色框标出待点击位置。AI 和待学习目标需确认。识别到「领取成功」旁的叉号、点击后成功标记消失且没有等待遮罩时计为一次完成。导航、单独点击领取按钮或关闭普通广告不计数。计数仅表示画面验证通过，实际权益以应用为准。
-4. 设置中可调整完成次数上限，0 表示不限。设置自动保存，密钥仅存于系统凭据库。任务运行时点击停止可取消后续操作，已发送的命令无法撤回。前台应用切换或持续异常时暂停并提醒。退出前会询问是否停止正在运行的任务。
+4. 设置中可调整完成次数上限，0 表示不限。普通设置自动保存，密钥需点击保存或替换，仅存于系统凭据库。任务运行时点击停止可取消后续操作，已发送的命令无法撤回。前台应用切换或持续异常时暂停并提醒。退出前会询问是否停止正在运行的任务。
 
 Windows 设备列表为空时可切换 USB 模式并重启 ADB。已有设备或自定义 ADB 配置时不重启。此操作可能影响其他调试工具。
 
@@ -21,7 +21,7 @@ Windows 设备列表为空时可切换 USB 模式并重启 ADB。已有设备或
 
 在 Node 22 和 Rust stable 环境执行 npm ci、npm run build、cargo test --locked、cargo build --release --locked。前端类型检查执行 npx vue-tsc --noEmit。Linux 需要 WebKitGTK 4.1、GTK 3、D-Bus 开发库。Windows 用 MSVC 和 WebView2。产物为 target/release/abbot 或 abbot.exe。
 
-Windows 安装包构建时将 abbot.exe 复制到 app/，复制 Abbot.ico 到 app/，将官方 adb.exe、AdbWinApi.dll、AdbWinUsbApi.dll 和 NOTICE.txt 放进 app/platform-tools/，使用 NSIS 3 编译 setup.nsi。输出在 release/。默认覆盖当前用户的 abbot 安装，保留凭据和学习数据。
+Windows 安装包构建时将 abbot.exe 复制到 app/，复制 Abbot.ico 到 app/，将官方 adb.exe、AdbWinApi.dll、AdbWinUsbApi.dll 和 NOTICE.txt 放进 app/platform-tools/，使用 NSIS 3 编译 setup.nsi。输出在 release/。默认覆盖当前用户的旧版安装，保留凭据和学习数据。
 
 ### 识别与复核
 

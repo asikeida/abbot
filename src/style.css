@@ -510,3 +510,20 @@ button {
     padding: 14px 18px;
   }
 }
+.key-status {
+  margin-top: 14px;
+}
+.key-status label {
+  margin: 0;
+}
+.key-status span {
+  font-size: 12px;
+  color: #915415;
+  background: #fff4dc;
+  border-radius: 12px;
+  padding: 4px 9px;
+}
+.key-status .stored {
+  color: #086852;
+  background: #e7f8ef;
+}

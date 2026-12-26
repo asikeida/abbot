@@ -284,7 +284,7 @@ async fn pause_alert(window: tauri::WebviewWindow, message: String) -> Result<()
             }
             let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
             let text = wide(&message);
-            let title = wide("abbot · 任务已暂停");
+            let title = wide("汽水畅行助手 · 任务已暂停");
             // MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST. The owner stays
             // disabled until dismissal. Both UTF-16 buffers live through the call.
             let result = unsafe {
@@ -346,5 +346,5 @@ fn main() {
             ai::credential
         ])
         .run(tauri::generate_context!())
-        .expect("Abbot 启动失败")
+        .expect("汽水畅行助手启动失败")
 }
