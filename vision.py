@@ -31,7 +31,7 @@ def relative_roi(img, bounds):
 def scale_candidates(img, reference_width=1080):
     """Return template scales around the screen-width-derived base scale."""
     base = img.shape[1] / float(reference_width)
-    return tuple(base * factor for factor in (0.85, 0.925, 1.0, 1.075, 1.15))
+    return tuple(base * factor for factor in (1.0, 0.925, 1.075, 0.85, 1.15, 0.775, 1.225, 0.70, 1.30))
 
 
 def load_tpl(name):

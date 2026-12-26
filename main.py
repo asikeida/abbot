@@ -242,8 +242,13 @@ def find_reward(img):
 def find_claimed(img):
     roi = vision.relative_roi(img, ROI_CLAIMED_REL)
     scales = vision.scale_candidates(img)
-    return vision.find("claimed_success.png", img, roi, CLAIMED_THR,
-                       scales=scales)
+    hit = vision.find("claimed_success.png", img, roi, CLAIMED_THR, scales=scales)
+    if hit is not None:
+        return hit
+    # 高状态栏、挖孔屏或较短的屏幕。扩大搜索时要求更高的匹配度。
+    wide = vision.relative_roi(img, (0.52, 0.01, 1.0, 0.15))
+    return vision.find("claimed_success.png", img, wide, 0.90, scales=scales,
+                       pick_best=True)
 
 
 def find_novideo_text(img):
