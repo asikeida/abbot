@@ -14,6 +14,7 @@ import {
   Moon,
 } from "@lucide/vue";
 const invoke = (window as any).__TAURI__.core.invoke;
+const windows = navigator.userAgent.includes("Windows");
 const tabs = ["控制台", "设备管理", "智能识别", "模板库", "运行日志"],
   icons = [LayoutDashboard, Smartphone, ScanLine, Layers, ScrollText];
 const page = ref(0),
@@ -66,17 +67,19 @@ function log(s: any) {
 }
 const run = (op: string, cloud = false, name = "") =>
   invoke("run", { op, id: id.value, pkg: pkg.value, cloud, name, epoch });
-async function refresh() {
+async function refresh(switchUsb = false) {
   busy.value = true;
   try {
-    devices.value = await run("devices");
+    devices.value = await run(switchUsb ? "switch_usb" : "devices");
     let list = devices.value.filter((d) => d.split(/\s+/)[1] == "device");
     id.value = list[0]?.split(/\s+/)[0] || "";
     unbind();
     log(
       id.value
         ? "请在手机打开任务页面，然后绑定应用"
-        : "请连接手机并允许 USB 调试",
+        : devices.value.some(d => d.split(/\s+/)[1] === "unauthorized")
+          ? "请解锁手机并允许此电脑进行 USB 调试"
+          : devices.value.length ? "设备未就绪，请重新连接并刷新" : "未检测到设备，请检查 USB 数据线和调试设置",
     );
   } catch (e) {
     log(e);
@@ -284,7 +287,7 @@ onMounted(async () => {
           >
             {{ d.split(" transport")[0] }}
           </option></select
-        ><button @click="refresh" :disabled="running || busy">
+        ><button @click="refresh()" :disabled="running || busy">
           <RefreshCw />刷新</button
         ><button :disabled="!id || running || busy" @click="bind">
           绑定并预览
@@ -307,6 +310,8 @@ onMounted(async () => {
             <div v-else class="empty">
               <Smartphone />
               <h3>等待手机画面</h3>
+              <button v-if="windows && !devices.length" :disabled="busy || running"
+                @click="refresh(true)">切换 USB 模式并重启 ADB</button>
               连接 USB 并允许调试<br />打开任务页面，点击绑定并预览
             </div>
           </div>

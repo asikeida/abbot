@@ -80,15 +80,8 @@ async fn run(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         check(epoch)?;
-        if op == "devices" {
-            return Ok(json!(String::from_utf8_lossy(&adb(
-                "",
-                &["devices", "-l"]
-            )?)
-            .lines()
-            .skip(1)
-            .filter(|l| !l.trim().is_empty())
-            .collect::<Vec<_>>()));
+        if op == "devices" || op == "switch_usb" {
+            return Ok(json!(device::devices(op == "switch_usb")?));
         }
         if id.is_empty() {
             return Err("请选择设备".into());
