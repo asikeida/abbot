@@ -163,6 +163,18 @@ async function scan(auto: boolean) {
     frame.value = f;
     scans.value++;
     fails = 0;
+    if (f.wait) {
+      const label=f.wait==="loading"?"数据加载中":"广告倒计时中";
+      if(status.value!==label) log(label);
+      status.value=label;
+      miss=0;
+      if(auto){
+        if(++waiting>55)return stop("等待超时，请检查手机");
+        schedule();
+      }
+      return;
+    }
+    if(auto)status.value="运行中";
     if (f.used) {
       calls.value++;
       code = f.code;
@@ -400,8 +412,8 @@ onMounted(async () => {
         /></label>
       </section>
       <section v-if="page == 3">
-        <h3>内置模板 · 6</h3>
-        <p>三种领奖按钮、领取成功、无新视频和关闭按钮</p>
+        <h3>内置模板 · 8</h3>
+        <p>三种领奖按钮、领取成功、无新视频、关闭按钮、加载遮罩和倒计时</p>
         <h3>当前设备与应用 · {{ templates.length }} 个学习模板</h3>
         <div class="row" v-for="t in templates">
           <img :src="t.src" width="150" />{{

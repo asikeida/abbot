@@ -130,15 +130,8 @@ async fn run(
             }
             let [x, y, a, b] = f.hit.rect;
             let part = |i: &GrayImage| crop_imm(i, x, y, a, b).to_image();
-            if change(&part(&img), &part(&f.image)) > 0.035 {
-                return Ok(json!("页面变化，取消点击"));
-            }
-            if f.hit.action == "claim" {
-                let l = x.saturating_sub(a * 3 / 2);
-                let band = |i: &GrayImage| crop_imm(i, l, y, x - l, b).to_image();
-                if change(&band(&img), &band(&f.image)) > 0.004 {
-                    return Ok(json!("倒计时中"));
-                }
+            if !vision::verify(&img,&f.image,&f.hit){
+                return Ok(json!("页面变化或仍在等待，取消点击"));
             }
             if package(&id)? != pkg {
                 return Err("前台应用变化".into());
@@ -185,6 +178,11 @@ async fn run(
         }
         let preview = resize(&img, 540, 540 * h / w, Triangle);
         let src = jpeg(&preview);
+        if let Some(wait)=vision::blocked(&img){
+            check(epoch)?;
+            *LAST.lock().unwrap()=None;
+            return Ok(json!({"src":src,"w":w,"h":h,"wait":wait}));
+        }
         let mut hit = vision::locate(&img, &vision::builtin());
         let mut candidate=None;
         if hit.is_none(){

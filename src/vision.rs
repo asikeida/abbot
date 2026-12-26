@@ -69,11 +69,16 @@ pub fn locate(s: &GrayImage, templates: &[(&str, GrayImage)]) -> Option<Hit> {
         }
         let (l, r, b) = match *action {
             "reward" => (0, h / 3, h * 82 / 100),
+            "loading" => (100, h * 46 / 100, h * 58 / 100),
             "empty" => (50, h * 38 / 100, h * 62 / 100),
             _ => (185, 0, h * 15 / 100),
         };
         let mut best = None;
-        let mut max = 0.82;
+        let mut max = if matches!(*action, "loading" | "countdown") {
+            0.70
+        } else {
+            0.82
+        };
         for k in [100, 93, 107, 85, 115, 77, 123, 70, 130] {
             let w = (t.width() * k + 150) / 300;
             let th = (t.height() * k + 150) / 300;
@@ -166,4 +171,78 @@ fn popup_precedes_claim_and_countdown_changes() {
         a.put_pixel(i, 5, image::Luma([110]))
     }
     assert!(change(&a, &b) > 0.004);
+}
+
+pub fn blocked(s: &GrayImage) -> Option<String> {
+    let guards = [
+        (
+            "loading",
+            image::load_from_memory(include_bytes!("../templates/loading.png"))
+                .unwrap()
+                .into_luma8(),
+        ),
+        (
+            "countdown",
+            image::load_from_memory(include_bytes!("../templates/countdown.png"))
+                .unwrap()
+                .into_luma8(),
+        ),
+    ];
+    locate(s, &guards).map(|h| h.action)
+}
+pub fn verify(s: &GrayImage, previous: &GrayImage, target: &Hit) -> bool {
+    if s.dimensions() != previous.dimensions() || blocked(s).is_some() {
+        return false;
+    }
+    let [x, y, w, h] = target.rect;
+    let part = |i: &GrayImage| image::imageops::crop_imm(i, x, y, w, h).to_image();
+    if change(&part(s), &part(previous)) > 0.035 {
+        return false;
+    }
+    if target.action == "claim" {
+        let l = x.saturating_sub(w * 3 / 2);
+        let band = |i: &GrayImage| image::imageops::crop_imm(i, l, y, x - l, h).to_image();
+        if change(&band(s), &band(previous)) > 0.004
+            || part(s).iter().filter(|v| **v > 145).count() < (w * h / 100) as usize
+        {
+            return false;
+        }
+    }
+    true
+}
+#[test]
+fn overlay_and_countdown_block_background_claim() {
+    let ts = builtin();
+    for (name, data, x, y) in [
+        (
+            "loading",
+            include_bytes!("../templates/loading.png").as_slice(),
+            420,
+            1252,
+        ),
+        (
+            "countdown",
+            include_bytes!("../templates/countdown.png").as_slice(),
+            756,
+            137,
+        ),
+    ] {
+        let mut s = GrayImage::new(1080, 2400);
+        image::imageops::replace(&mut s, &ts[4].1, 789, 129);
+        let hit = Hit {
+            action: "claim".into(),
+            rect: [789, 129, 150, 48],
+            score: 1.,
+        };
+        assert!(verify(&s, &s, &hit));
+        let mut overlay = s.clone();
+        image::imageops::replace(
+            &mut overlay,
+            &image::load_from_memory(data).unwrap().into_luma8(),
+            x,
+            y,
+        );
+        assert_eq!(blocked(&overlay).as_deref(), Some(name));
+        assert!(!verify(&overlay, &s, &hit));
+    }
 }
