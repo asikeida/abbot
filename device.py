@@ -16,6 +16,8 @@ iOS 后端依赖 WebDriverAgent(WDA)：
 """
 
 import base64
+import os
+serial = None
 import json
 import subprocess
 import time
@@ -57,7 +59,12 @@ class AdbDevice(BaseDevice):
     @staticmethod
     def _adb(*args, binary=False):
         try:
-            r = subprocess.run(["adb", *args], capture_output=True)
+            adb = os.path.join(os.path.dirname(__file__), "platform-tools", "adb.exe")
+            target = ["-s", serial] if serial and args[0] != "devices" else []
+            r = subprocess.run([adb, *target, *args], capture_output=True,
+                               timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired as exc:
+            raise DeviceError("ADB 超时，请检查 USB 连接") from exc
         except FileNotFoundError as exc:
             raise DeviceError(
                 "未找到 adb 命令，请先安装 Android Platform Tools 并将其加入 PATH"
@@ -75,7 +82,7 @@ class AdbDevice(BaseDevice):
             parts = line.split()
             if len(parts) >= 2:
                 devices.append((parts[0], parts[1]))
-        return devices
+        return [d for d in devices if not serial or d[0] == serial]
 
     @classmethod
     def available(cls):

@@ -37,7 +37,7 @@ def scale_candidates(img, reference_width=1080):
 def load_tpl(name):
     if name not in _tpl_cache:
         p = os.path.join(TPL_DIR, name)
-        tpl = cv2.imread(p, cv2.IMREAD_COLOR)
+        tpl = cv2.imdecode(np.fromfile(p, dtype=np.uint8), cv2.IMREAD_COLOR)
         if tpl is None:
             raise FileNotFoundError(f"failed to load template: {p}")
         _tpl_cache[name] = tpl

@@ -181,12 +181,18 @@ def _trim(dir_path, keep):
             pass
 
 
+def write_png(path, img):
+    ok, data = cv2.imencode(".png", img)
+    if ok:
+        data.tofile(path)
+    return ok
+
 def save_shot(img, tag):
     """每次动作都留一张证据截图，超出上限自动删最旧的。"""
     os.makedirs(LOGS_DIR, exist_ok=True)
     p = os.path.join(LOGS_DIR,
                      f"{tag}_{time.strftime('%H%M%S')}_{int(time.time() * 1000) % 1000:03d}.png")
-    cv2.imwrite(p, img)
+    write_png(p, img)
     _trim(LOGS_DIR, SHOT_KEEP)
     return p
 
@@ -195,7 +201,7 @@ def save_stuck(img):
     """保存长时间无匹配时的屏幕；自动创建目录，避免静默丢失。"""
     os.makedirs(SCREEN_DIR, exist_ok=True)
     p = os.path.join(SCREEN_DIR, f"stuck_{int(time.time())}.png")
-    if not cv2.imwrite(p, img):
+    if not write_png(p, img):
         log.warning("空等截图写入失败: %s", p)
         return None
     _trim(SCREEN_DIR, STUCK_KEEP)
@@ -307,6 +313,7 @@ def screen_info(img):
 def safe_tap(dev, x, y):
     """点击失败只告警不崩溃；返回是否成功。"""
     try:
+        pause(0)
         dev.tap(x, y)
         return True
     except device.DeviceError as exc:
@@ -340,12 +347,14 @@ def install_sigterm_as_interrupt():
         pass  # 非主线程等场景
 
 
+pause = time.sleep
+
 def wait_for_popup(dev, timeout=POPUP_WAIT):
     """点「领取成功」后轮询等待弹窗；返回 (是否出现, 最后一张截图)。"""
     deadline = time.time() + timeout
     img = None
     while time.time() < deadline:
-        time.sleep(0.6)
+        pause(0.6)
         try:
             img = dev.shot()
         except device.DeviceError:
@@ -355,7 +364,7 @@ def wait_for_popup(dev, timeout=POPUP_WAIT):
     return False, img
 
 
-def main():
+def main(stop=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--max", type=int, default=0,
                     help="最多执行多少次点击后退出（0=无限）")
@@ -368,6 +377,11 @@ def main():
     ap.add_argument("--bundle-id", default=None,
                     help="iOS 目标 App 的 bundle id，用于卡住时重新拉起 App")
     args = ap.parse_args()
+    if stop is not None:
+        global pause
+        def pause(delay):
+            if stop.wait(delay):
+                raise KeyboardInterrupt
 
     setup_logging()
 
@@ -427,7 +441,7 @@ def main():
                     log.warning("截图失败（%s），已连续失败 %d 次(约%d秒)，"
                                 "等待设备恢复…", exc, shot_fail_streak,
                                 shot_fail_streak * 3)
-                time.sleep(3.0)
+                pause(3.0)
                 continue
             if shot_fail_streak:
                 log.info("设备已恢复（此前截图连续失败 %d 次）", shot_fail_streak)
@@ -439,12 +453,13 @@ def main():
                     log.warning("检测到横屏 %dx%d，已暂停点击，等待恢复竖屏",
                                 width, height)
                     landscape_warned = True
-                time.sleep(2.0)
+                pause(2.0)
                 continue
             if landscape_warned:
                 log.info("已恢复竖屏 %dx%d，继续识别", width, height)
                 landscape_warned = False
 
+            pause(0)
             hit = find_reward(img)
             if hit:
                 tpl, box = hit
@@ -456,7 +471,7 @@ def main():
                 x, y = vision.center(box)
                 save_shot(img, "reward")
                 if not safe_tap(dev, x, y):
-                    time.sleep(2.0)
+                    pause(2.0)
                     continue
                 actions += 1
                 cycle += 1
@@ -465,7 +480,7 @@ def main():
                 countdown_logged = False
                 log.info("第%d轮 [领取奖励] %s score=%.3f 点击(%d,%d) "
                          "| 累计点击=%d", cycle, tpl, box[4], x, y, actions)
-                time.sleep(random.uniform(2.5, 4.0))
+                pause(random.uniform(2.5, 4.0))
                 if args.max and actions >= args.max:
                     log.info("达到 --max=%d，退出", args.max)
                     break
@@ -491,25 +506,25 @@ def main():
                         last_escape_tap = now
                         save_shot(img, "novideo")
                         attempt_escape(dev, img, box, escape_tries, escape_reason)
-                    time.sleep(2.0)
+                    pause(2.0)
                     continue
                 escape_tries = 0
                 if now < claimed_cooldown_until:
                     # 刚点过「领取成功」但没等到弹窗：冷却期内不重复点击，
                     # 若弹窗随后出现，上方 find_reward 分支仍会正常处理
-                    time.sleep(1.0)
+                    pause(1.0)
                     continue
                 ticking, decided = guard.is_ticking(img, box)
                 if not decided:
                     # 首帧/画面切换：先采基线，下一帧再判定（仅一次约1.5s）
-                    time.sleep(COUNTDOWN_BASELINE_DELAY)
+                    pause(COUNTDOWN_BASELINE_DELAY)
                     continue
                 if (ticking and now - claim_seen_since < CLAIM_MAX_WAIT):
                     # 倒计时数字仍在跳动，此时按钮未生效，点了会触发提前退出弹窗
                     if not countdown_logged:
                         log.info("广告倒计时未结束，等待「领取成功」可点击")
                         countdown_logged = True
-                    time.sleep(1.5)
+                    pause(1.5)
                     continue
                 if ticking:
                     log.warning("「领取成功」已可见超过 %.0fs 仍未点击，"
@@ -519,7 +534,7 @@ def main():
                 x, y = vision.center(box)
                 save_shot(img, "claimed")
                 if not safe_tap(dev, x, y):
-                    time.sleep(2.0)
+                    pause(2.0)
                     continue
                 actions += 1
                 log.info("[领取成功] score=%.3f 点击(%d,%d) | 累计点击=%d",
@@ -572,7 +587,7 @@ def main():
                 p = save_stuck(img)
                 log.warning("长时间无匹配，已存截图: %s", p or "(写入失败)")
                 last_stuck_shot = now
-            time.sleep(2.0)
+            pause(2.0)
     except KeyboardInterrupt:
         log.info("已手动停止（本轮累计点击 %d 次）", actions)
     finally:
