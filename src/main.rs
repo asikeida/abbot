@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use device::{adb, package, shot};
 use image::{
     imageops::{crop_imm, resize, FilterType::Triangle},
-    GrayImage,
+    GenericImageView, GrayImage,
 };
 use serde_json::{json, Value};
 use std::{
@@ -21,6 +21,8 @@ use std::{
 use tauri::Manager;
 use vision::{change, Hit};
 static EPOCH: AtomicU64 = AtomicU64::new(0);
+const MUSIC: &str = "com.luna.music";
+static ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 struct Frame {
     id: String,
     pkg: String,
@@ -31,12 +33,16 @@ struct Frame {
     at: Instant,
 }
 static LAST: Mutex<Option<Frame>> = Mutex::new(None);
-fn jpeg(img: &GrayImage) -> String {
+fn jpeg(img: &image::DynamicImage) -> String {
     let mut buf = vec![];
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 85)
         .encode_image(img)
-        .unwrap();
+        .expect("valid RGB or grayscale preview");
     format!("data:image/jpeg;base64,{}", STANDARD.encode(buf))
+}
+fn preview(img: &image::DynamicImage) -> String {
+    let scaled = img.resize_exact(540, 540 * img.height() / img.width(), Triangle);
+    jpeg(&image::DynamicImage::ImageRgb8(scaled.into_rgb8()))
 }
 fn folder(app: &tauri::AppHandle, id: &str, pkg: &str) -> Result<PathBuf, String> {
     let mut h = DefaultHasher::new();
@@ -59,6 +65,8 @@ fn files(dir: &PathBuf) -> Vec<PathBuf> {
 }
 #[tauri::command]
 fn reset() -> u64 {
+    ACTIVE.store(false, Ordering::SeqCst);
+    *LAST.lock().unwrap() = None;
     EPOCH.fetch_add(1, Ordering::SeqCst) + 1
 }
 fn check(epoch: u64) -> Result<(), String> {
@@ -86,31 +94,42 @@ async fn run(
         if id.is_empty() {
             return Err("请选择设备".into());
         }
-        if op == "bind" {
-            return Ok(json!(package(&id)?));
+        if op == "preview" {
+            let img=device::capture(&id)?;
+            let (w,h)=img.dimensions();
+            return Ok(json!({"src":preview(&img),"w":w,"h":h}));
         }
-        if pkg.is_empty() {
-            return Err("请先绑定当前应用".into());
+        if pkg != MUSIC {
+            return Err("仅支持汽水音乐".into());
+        }
+        if op=="launch" {
+            ACTIVE.store(true,Ordering::SeqCst);
+            check(epoch)?;
+            if package(&id).as_deref()!=Ok(MUSIC) {
+                check(epoch)?;
+                let out=adb(&id,&["shell","am","start","-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-p",MUSIC])?;
+                if String::from_utf8_lossy(&out).contains("Error") {
+                    return Err("无法启动汽水音乐，请检查是否已安装".into());
+                }
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    check(epoch)?;
+                    if package(&id).as_deref()==Ok(MUSIC){return Ok(json!(true))}
+                }
+                return Err("未能打开汽水音乐，请解锁手机并检查应用".into());
+            }
+            return Ok(json!(true));
         }
         let dir = folder(&app, &id, &pkg)?;
-        if op == "library" || op == "delete" {
-            let mut list = vec![];
-            for p in files(&dir) {
-                let n = p.file_name().unwrap().to_string_lossy().into_owned();
-                if op == "delete" && n == name {
-                    std::fs::remove_file(p).map_err(|e| e.to_string())?;
-                    continue;
-                }
-                if let Ok(t) = image::open(p) {
-                    list.push(json!({"name":n,"src":jpeg(&t.into_luma8())}))
-                }
-            }
-            return Ok(json!(list));
+        if op == "library" || op == "clear" {
+            if op=="clear" {for p in files(&dir){std::fs::remove_file(p).map_err(|e|e.to_string())?;}}
+            return Ok(json!(files(&dir).len()));
         }
         if package(&id)? != pkg {
             return Err("前台应用变化，已暂停".into());
         }
-        let img = shot(&id)?;
+        let screen = device::capture(&id)?;
+        let img = screen.to_luma8();
         let (w, h) = img.dimensions();
         if op == "tap" {
             let f = LAST.lock().unwrap().take().ok_or("无可用目标")?;
@@ -146,7 +165,11 @@ async fn run(
             if after.dimensions() != img.dimensions() || package(&id)? != pkg {
                 return Err("前台应用或屏幕尺寸已改变，已暂停".into());
             }
-            if change(&part(&img), &part(&after)) < 0.18 {
+            if f.hit.action=="home" {
+                return Ok(json!({"message":"已点击免费听入口","completed":false}));
+            }
+            let completed=vision::completed(&img,&after,&f.hit);
+            if !completed && change(&part(&img), &part(&after)) < 0.18 {
                 return Ok(json!("点击效果未确认"));
             }
             let mut message = String::from("已点击，目标区域已变化");
@@ -172,17 +195,16 @@ async fn run(
             } else if f.ai && cloud {
                 message.push_str("，模板库已满，未保存");
             }
-            return Ok(json!(message));
+            return Ok(json!({"message":message,"completed":completed}));
         }
-        let preview = resize(&img, 540, 540 * h / w, Triangle);
-        let src = jpeg(&preview);
+        let src = preview(&screen);
         if let Some(wait)=vision::blocked(&img){
             check(epoch)?;
             *LAST.lock().unwrap()=None;
             return Ok(json!({"src":src,"w":w,"h":h,"wait":wait}));
         }
         let review = op == "review";
-        let local = if review { None } else { vision::locate(&img, &vision::builtin()) };
+        let local = if review { None } else { vision::locate(&img, &vision::builtin()).or_else(||vision::home(&img)) };
         let mut hit = local.and_then(|label| {
             if label.action == "claim" { vision::adjacent_close(&img, &label) } else { Some(label) }
         });
@@ -220,7 +242,8 @@ async fn run(
             check(epoch)?;
             if package(&id)?!=pkg{return Err("前台应用已变化".into())}
             used = true;
-            hit = ai::request(Some(&src))?.and_then(|mut v| {
+            let gray=jpeg(&image::DynamicImage::ImageLuma8(resize(&img,540,540*h/w,Triangle)));
+            hit = ai::request(Some(&gray))?.and_then(|mut v| {
                 let [x, y, a, b] = v.rect;
                 v.rect = [x * w / 1000, y * h / 1000, a * w / 1000, b * h / 1000];
                 if v.action=="claim" { vision::adjacent_close(&img,&v) } else { Some(v) }
@@ -252,7 +275,12 @@ async fn pause_alert(window: tauri::WebviewWindow, message: String) -> Result<()
         tauri::async_runtime::spawn_blocking(move || {
             #[link(name = "user32")]
             extern "system" {
-                fn MessageBoxW(owner: isize, text: *const u16, title: *const u16, flags: u32) -> i32;
+                fn MessageBoxW(
+                    owner: isize,
+                    text: *const u16,
+                    title: *const u16,
+                    flags: u32,
+                ) -> i32;
             }
             let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
             let text = wide(&message);
@@ -260,19 +288,63 @@ async fn pause_alert(window: tauri::WebviewWindow, message: String) -> Result<()
             // MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST. The owner stays
             // disabled until dismissal. Both UTF-16 buffers live through the call.
             let result = unsafe {
-                MessageBoxW(owner, text.as_ptr(), title.as_ptr(), 0x30 | 0x10000 | 0x40000)
+                MessageBoxW(
+                    owner,
+                    text.as_ptr(),
+                    title.as_ptr(),
+                    0x30 | 0x10000 | 0x40000,
+                )
             };
-            if result == 0 { Err("无法显示系统提示".to_string()) } else { Ok(()) }
-        }).await.map_err(|e| e.to_string())?
+            if result == 0 {
+                Err("无法显示系统提示".to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
     #[cfg(not(windows))]
     {
         Err(message)
     }
 }
+#[tauri::command]
+async fn window_action(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    match action.as_str() {
+        "min" => window.minimize(),
+        "max" => {
+            if window.is_maximized().unwrap_or(false) {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
+        "drag" => window.start_dragging(),
+        "close" => window.close(),
+        _ => return Err("未知窗口操作".into()),
+    }
+    .map_err(|e| e.to_string())
+}
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![run, reset, pause_alert, ai::credential])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if ACTIVE.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    if let Some(view) = window.get_webview_window("main") {
+                        let _ = view.eval("window.dispatchEvent(new Event('abbot-close'))");
+                    }
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            run,
+            reset,
+            pause_alert,
+            window_action,
+            ai::credential
+        ])
         .run(tauri::generate_context!())
         .expect("Abbot 启动失败")
 }

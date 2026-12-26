@@ -159,13 +159,14 @@ mod tests {
     }
 }
 pub fn shot(id: &str) -> Result<GrayImage, String> {
+    Ok(capture(id)?.into_luma8())
+}
+pub fn capture(id: &str) -> Result<image::DynamicImage, String> {
     if id.is_empty() {
         return Err("请先选择手机".into());
     }
     let data = adb(id, &["exec-out", "screencap", "-p"])?;
-    let pic = image::load_from_memory(&data)
-        .map_err(|_| "截图解码失败")?
-        .into_luma8();
+    let pic = image::load_from_memory(&data).map_err(|_| "截图解码失败")?;
     if pic.width() >= pic.height() {
         return Err("请恢复竖屏".into());
     }
