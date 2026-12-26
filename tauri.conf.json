@@ -1,0 +1,19 @@
+{
+  "productName": "Abbot",
+  "version": "2.0.0",
+  "identifier": "app.abbot.desktop",
+  "build": { "frontendDist": "dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "Abbot",
+        "width": 1100,
+        "height": 740,
+        "minWidth": 940,
+        "minHeight": 650
+      }
+    ]
+  },
+  "bundle": { "icon": ["icon.png", "Abbot.ico"] }
+}

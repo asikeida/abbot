@@ -1,8 +1,0 @@
-# 运行依赖（Python 3.8+）
-# Linux 上用 headless 版本，避免依赖 libGL 等 GUI 库；Windows 同样可用。
-opencv-python-headless>=4.5
-numpy>=1.20
-
-# iOS 后端（可选）：设备抽象层 device.py 的 WDA 后端只用标准库 urllib，
-# 无需额外安装；但把 WDA 跑起来需要 tidevice（pip install tidevice），
-# 并先用 Mac/Xcode 给 WebDriverAgent 签名安装到 iPhone。

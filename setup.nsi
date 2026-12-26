@@ -1,15 +1,15 @@
 Unicode true
 Name "Abbot"
-OutFile "../outputs/Abbot-1.1.0-Setup-x64.exe"
-InstallDir "$LOCALAPPDATA\Programs\Abbot"
+OutFile "release/Abbot-2.0.0-preview-Setup-x64.exe"
+InstallDir "$LOCALAPPDATA\Programs\Abbot2"
 RequestExecutionLevel user
-SetCompressor /SOLID zlib
+SetCompressor /SOLID lzma
 !define MUI_ICON "app\Abbot.ico"
 !define MUI_UNICON "app\Abbot.ico"
-VIProductVersion "1.1.0.0"
+VIProductVersion "2.0.0.0"
 VIAddVersionKey "ProductName" "Abbot"
 VIAddVersionKey "FileDescription" "Abbot Setup"
-VIAddVersionKey "FileVersion" "1.1.0"
+VIAddVersionKey "FileVersion" "2.0.0"
 VIAddVersionKey "LegalCopyright" "Abbot"
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -24,43 +24,29 @@ MessageBox MB_OK "需要 64 位 Windows"
 Abort
 ${EndIf}
 SetRegView 64
-ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"
-${If} $0 != 1
-InitPluginsDir
-SetOutPath "$PLUGINSDIR"
-File vc.exe
-ExecWait '"$PLUGINSDIR\vc.exe" /install /passive /norestart' $1
-${If} $1 == 3010
-SetRebootFlag true
-${ElseIf} $1 != 0
-${AndIf} $1 != 1638
-MessageBox MB_OK "无法安装 Visual C++ 运行库，请安装 x64 运行库后重试。"
-Abort
-${EndIf}
-${EndIf}
 SetOutPath "$INSTDIR\runtime"
 File /r "app\*"
-CreateShortcut "$DESKTOP\Abbot.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\runtime\gui.py"' "$INSTDIR\runtime\Abbot.ico" 0
-CreateShortcut "$SMPROGRAMS\Abbot.lnk" "$INSTDIR\runtime\pythonw.exe" '"$INSTDIR\runtime\gui.py"' "$INSTDIR\runtime\Abbot.ico" 0
+CreateShortcut "$DESKTOP\Abbot 2.lnk" "$INSTDIR\runtime\Abbot.exe" "" "$INSTDIR\runtime\Abbot.ico" 0
+CreateShortcut "$SMPROGRAMS\Abbot 2.lnk" "$INSTDIR\runtime\Abbot.exe" "" "$INSTDIR\runtime\Abbot.ico" 0
 WriteUninstaller "$INSTDIR\Uninstall.exe"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayName" "Abbot"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayIcon" "$INSTDIR\runtime\Abbot.ico"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayVersion" "1.1.0"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "InstallLocation" "$INSTDIR"
-WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "NoModify" 1
-WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "NoRepair" 1
-WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "EstimatedSize" 267264
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "DisplayName" "Abbot 2 Preview"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "DisplayIcon" "$INSTDIR\runtime\Abbot.ico"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "DisplayVersion" "2.0.0"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "InstallLocation" "$INSTDIR"
+WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "NoModify" 1
+WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "NoRepair" 1
+WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2" "EstimatedSize" 23000
 SectionEnd
 Section "Uninstall"
 SetRegView 64
-StrCmp $INSTDIR "$LOCALAPPDATA\Programs\Abbot" +2
+StrCmp $INSTDIR "$LOCALAPPDATA\Programs\Abbot2" +2
 Abort
 SetOutPath "$TEMP"
 retry:
-System::Call 'kernel32::CreateFileW(w "$INSTDIR\runtime\pythonw.exe", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
+System::Call 'kernel32::CreateFileW(w "$INSTDIR\runtime\Abbot.exe", i 0x10000, i 7, p 0, i 3, i 0, p 0) p.r0'
 StrCmp $0 -1 0 unlocked
-IfFileExists "$INSTDIR\runtime\pythonw.exe" 0 cleanup
+IfFileExists "$INSTDIR\runtime\Abbot.exe" 0 cleanup
 MessageBox MB_RETRYCANCEL "请先关闭 Abbot，再点重试。" IDRETRY retry
 Abort
 unlocked:
@@ -75,9 +61,9 @@ IfFileExists "$INSTDIR\runtime\*.*" 0 finished
 MessageBox MB_RETRYCANCEL "部分文件仍被占用。请关闭相关程序后重试，或重启电脑后再次卸载。" IDRETRY retry
 Abort
 finished:
-Delete "$DESKTOP\Abbot.lnk"
-Delete "$SMPROGRAMS\Abbot.lnk"
-DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot"
+Delete "$DESKTOP\Abbot 2.lnk"
+Delete "$SMPROGRAMS\Abbot 2.lnk"
+DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot2"
 Delete "$INSTDIR\Uninstall.exe"
 RMDir "$INSTDIR"
 SectionEnd
