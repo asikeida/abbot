@@ -50,7 +50,6 @@ IDLE_BACK_AFTER = 90.0   # 连续无匹配超过该秒数，按返回键尝试�
                          # （正常广告播放期间右上角「领取成功」始终可匹配，
                          #   实测无匹配间隔最长约60s，故90s必定不是正常观看）
 IDLE_BACK_EVERY = 45.0   # 之后每隔多少秒再按一次返回（多层弹窗需多次退出）
-SHOT_FAIL_LOG_EVERY = 20  # 截图连续失败时，每20次(约60s)提醒一次，避免刷屏
 POPUP_WAIT = 10.0        # 点「领取成功」后等待弹窗出现的秒数
 CLAIMED_COOLDOWN = 12.0  # 点「领取成功」未见弹窗后的冷却秒数，避免无效连点
 CLAIM_MAX_WAIT = 90.0    # 「领取成功」可见但一直未点击的最长容忍秒数（防误判卡死）
@@ -112,6 +111,9 @@ def _adb_hints_or_pick(args):
             return None
         return False
 
+    if len(devices) > 1:
+        log.error("请在图形界面选择一台设备，或仅连接一台手机")
+        return None
     unauthorized = [s for s, st in devices if st == "unauthorized"]
     if unauthorized:
         log.error("设备 %s 尚未授权调试。请在手机上点击「允许 USB 调试」"
@@ -128,7 +130,9 @@ def _adb_hints_or_pick(args):
     if args.backend == "auto":
         log.info("自动选择后端：adb")
     log.info("已连接设备：%s", "、".join(s for s, _ in devices))
-    return device.AdbDevice()
+    dev = device.AdbDevice()
+    dev.target_serial = devices[0][0]
+    return dev
 
 
 def _pick_wda(args):
@@ -330,6 +334,7 @@ def attempt_escape(dev, img, claimed_box, tries, reason):
         return safe_tap(dev, x, y)
     log.warning("%s，按返回键尝试退出（第%d次）", reason, tries)
     try:
+        pause(0)
         dev.key_back()
         return True
     except device.DeviceError as exc:
@@ -351,9 +356,9 @@ pause = time.sleep
 
 def wait_for_popup(dev, timeout=POPUP_WAIT):
     """点「领取成功」后轮询等待弹窗；返回 (是否出现, 最后一张截图)。"""
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     img = None
-    while time.time() < deadline:
+    while time.monotonic() < deadline:
         pause(0.6)
         try:
             img = dev.shot()
@@ -377,8 +382,9 @@ def main(stop=None):
     ap.add_argument("--bundle-id", default=None,
                     help="iOS 目标 App 的 bundle id，用于卡住时重新拉起 App")
     args = ap.parse_args()
+    global pause
+    pause = time.sleep
     if stop is not None:
-        global pause
         def pause(delay):
             if stop.wait(delay):
                 raise KeyboardInterrupt
@@ -393,6 +399,8 @@ def main(stop=None):
     if dev is None:
         sys.exit(1)
 
+    if dev.name == "adb":
+        device.serial = dev.target_serial
     _trim(SCREEN_DIR, STUCK_KEEP)
     try:
         probe = dev.shot()
@@ -407,12 +415,16 @@ def main(stop=None):
         log.error("启动时检测到横屏（%dx%d）；为避免误点，请将手机切换到竖屏后重试。",
                   width, height)
         sys.exit(1)
-    dev.keep_screen_on()
+    try:
+        dev.keep_screen_on()
+    except device.DeviceError as exc:
+        log.warning("设置亮屏失败：%s", exc)
     if dev.name == "wda":
         log.info("iOS 后端：请确保手机已解锁，且 "
                  "「设置→显示与亮度→自动锁定」设为「永不」，否则屏幕会锁")
     log.info("启动，开始循环（Ctrl+C 停止）")
 
+    tap_failures = 0
     actions = 0
     cycle = 0
     shot_fail_streak = 0
@@ -427,21 +439,24 @@ def main(stop=None):
     back_tries = 0
     idle_info_logged = False
     escape_tries = 0              # 「无新视频」/失效页面的退出尝试次数
-    last_escape_tap = 0.0
+    last_escape_tap = float("-inf")
     nopopup_streak = 0            # 连续点「领取成功」未见弹窗的次数
     install_sigterm_as_interrupt()
     try:
         while True:
+            pause(0)
             try:
                 img = dev.shot()
             except device.DeviceError as exc:
                 shot_fail_streak += 1
-                if (shot_fail_streak == 1
-                        or shot_fail_streak % SHOT_FAIL_LOG_EVERY == 0):
-                    log.warning("截图失败（%s），已连续失败 %d 次(约%d秒)，"
-                                "等待设备恢复…", exc, shot_fail_streak,
-                                shot_fail_streak * 3)
-                pause(3.0)
+                guard.reset()
+                idle_since = claim_seen_since = None
+                if shot_fail_streak >= 6:
+                    log.error("连续 6 轮截图失败，已停止。请检查授权和连接后重启任务：%s", exc)
+                    return False
+                delay = min(2 ** (shot_fail_streak - 1), 15)
+                log.warning("截图失败 %d/6，%d 秒后重试：%s", shot_fail_streak, delay, exc)
+                pause(delay)
                 continue
             if shot_fail_streak:
                 log.info("设备已恢复（此前截图连续失败 %d 次）", shot_fail_streak)
@@ -449,6 +464,8 @@ def main(stop=None):
 
             width, height, _ = screen_info(img)
             if height <= width:
+                guard.reset()
+                idle_since = claim_seen_since = None
                 if not landscape_warned:
                     log.warning("检测到横屏 %dx%d，已暂停点击，等待恢复竖屏",
                                 width, height)
@@ -471,8 +488,13 @@ def main(stop=None):
                 x, y = vision.center(box)
                 save_shot(img, "reward")
                 if not safe_tap(dev, x, y):
-                    pause(2.0)
+                    tap_failures += 1
+                    if tap_failures >= 3:
+                        log.error("连续点击失败 3 次，停止任务")
+                        return False
+                    pause(2 ** tap_failures)
                     continue
+                tap_failures = 0
                 actions += 1
                 cycle += 1
                 guard.reset()
@@ -491,7 +513,7 @@ def main(stop=None):
                 idle_since = None
                 back_tries = 0
                 idle_info_logged = False
-                now = time.time()
+                now = time.monotonic()
                 if claim_seen_since is None:
                     claim_seen_since = now
                 escape_reason = None
@@ -502,6 +524,10 @@ def main(stop=None):
                 if escape_reason is not None:
                     # 视频源失效/页面卡死：点「领取成功」不会出弹窗，走退出逻辑
                     if now - last_escape_tap >= ESCAPE_TAP_EVERY:
+                        if escape_tries >= 4:
+                            log.error("退出页面失败，已停止，请检查手机")
+                            return False
+                        pause(0)
                         escape_tries += 1
                         last_escape_tap = now
                         save_shot(img, "novideo")
@@ -527,21 +553,26 @@ def main(stop=None):
                     pause(1.5)
                     continue
                 if ticking:
-                    log.warning("「领取成功」已可见超过 %.0fs 仍未点击，"
-                                "疑似倒计时误判，本次强制点击", CLAIM_MAX_WAIT)
+                    log.error("倒计时区域持续变化超过 %.0fs，停止以避免误点", CLAIM_MAX_WAIT)
+                    return False
                 countdown_logged = False
                 claim_seen_since = None
                 x, y = vision.center(box)
                 save_shot(img, "claimed")
                 if not safe_tap(dev, x, y):
-                    pause(2.0)
+                    tap_failures += 1
+                    if tap_failures >= 3:
+                        log.error("连续点击失败 3 次，停止任务")
+                        return False
+                    pause(2 ** tap_failures)
                     continue
+                tap_failures = 0
                 actions += 1
                 log.info("[领取成功] score=%.3f 点击(%d,%d) | 累计点击=%d",
                          box[4], x, y, actions)
                 ok, img2 = wait_for_popup(dev)
                 if not ok:
-                    claimed_cooldown_until = time.time() + CLAIMED_COOLDOWN
+                    claimed_cooldown_until = time.monotonic() + CLAIMED_COOLDOWN
                     nopopup_streak += 1
                     if img2 is not None:
                         note = f"已存图: {os.path.basename(save_shot(img2, 'nopopup'))}"
@@ -562,7 +593,7 @@ def main(stop=None):
             countdown_logged = False
             escape_tries = 0
             nopopup_streak = 0
-            now = time.time()
+            now = time.monotonic()
             if idle_since is None:  # 进入新的空等阶段
                 idle_since = now
                 last_stuck_shot = now
@@ -574,6 +605,10 @@ def main(stop=None):
                          int(idle_time))
             if (idle_time >= IDLE_BACK_AFTER
                     and now - last_idle_back >= IDLE_BACK_EVERY):
+                if back_tries >= 2:
+                    log.error("两次返回后仍未识别页面，已停止，请检查界面")
+                    return False
+                pause(0)
                 back_tries += 1
                 log.warning("连续无匹配约 %ds，疑似卡在直播间/落地页，"
                             "按返回键尝试退出（第%d次）", int(idle_time),

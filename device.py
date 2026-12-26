@@ -60,9 +60,11 @@ class AdbDevice(BaseDevice):
     def _adb(*args, binary=False):
         try:
             adb = os.path.join(os.path.dirname(__file__), "platform-tools", "adb.exe")
+            if os.name != "nt" or not os.path.isfile(adb):
+                adb = "adb"
             target = ["-s", serial] if serial and args[0] != "devices" else []
             r = subprocess.run([adb, *target, *args], capture_output=True,
-                               timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+                               timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as exc:
             raise DeviceError("ADB 超时，请检查 USB 连接") from exc
         except FileNotFoundError as exc:
@@ -95,7 +97,13 @@ class AdbDevice(BaseDevice):
         """截屏；对临时掉线等失败自动重试。"""
         reason = "unknown"
         for attempt in range(1, retries + 1):
-            data = self._adb("exec-out", "screencap", "-p", binary=True)
+            try:
+                data = self._adb("exec-out", "screencap", "-p", binary=True)
+            except DeviceError as exc:
+                reason = str(exc)
+                if attempt < retries:
+                    time.sleep(delay)
+                continue
             if data:
                 img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
                 if img is not None:
@@ -115,11 +123,17 @@ class AdbDevice(BaseDevice):
 
     def keep_screen_on(self):
         self._adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
-        self._adb("shell", "svc", "power", "stayon", "true")
+        raw = self._adb("shell", "settings", "get", "global",
+                        "stay_on_while_plugged_in").strip()
+        if raw.isdigit():
+            self._previous_power = raw.decode("ascii")
+            self._adb("shell", "svc", "power", "stayon", "true")
 
     def restore_screen(self):
         try:
-            self._adb("shell", "svc", "power", "stayon", "false")
+            if hasattr(self, "_previous_power"):
+                self._adb("shell", "settings", "put", "global",
+                          "stay_on_while_plugged_in", self._previous_power)
         except DeviceError:
             pass
 

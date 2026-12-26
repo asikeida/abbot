@@ -96,7 +96,8 @@ class Window(wx.Frame):
                 if start:
                     device.serial = serial
                     sys.argv = ["main.py","--backend","adb","--max",str(limit)]
-                    main.main(self.stop)
+                    if main.main(self.stop) is False:
+                        status = "任务已暂停，请查看日志后重新开始"
                 else:
                     for name, state in device.AdbDevice.list_devices():
                         if state == "device":
