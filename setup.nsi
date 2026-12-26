@@ -1,15 +1,15 @@
 Unicode true
 Name "Abbot"
-OutFile "../outputs/Abbot-Setup-x64.exe"
+OutFile "../outputs/Abbot-1.1.0-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\Abbot"
 RequestExecutionLevel user
 SetCompressor /SOLID zlib
 !define MUI_ICON "app\Abbot.ico"
 !define MUI_UNICON "app\Abbot.ico"
-VIProductVersion "1.0.1.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "Abbot"
 VIAddVersionKey "FileDescription" "Abbot Setup"
-VIAddVersionKey "FileVersion" "1.0.1"
+VIAddVersionKey "FileVersion" "1.1.0"
 VIAddVersionKey "LegalCopyright" "Abbot"
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -46,7 +46,7 @@ WriteUninstaller "$INSTDIR\Uninstall.exe"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayName" "Abbot"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayIcon" "$INSTDIR\runtime\Abbot.ico"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayVersion" "1.0.1"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "DisplayVersion" "1.1.0"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "InstallLocation" "$INSTDIR"
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "NoModify" 1
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Abbot" "NoRepair" 1

@@ -28,3 +28,25 @@ class Portability(unittest.TestCase):
             dev.keep_screen_on()
             dev.restore_screen()
             self.assertEqual(adb.call_args,call("shell","settings","put","global","stay_on_while_plugged_in","3"))
+
+    def test_failure_limits(self):
+        from unittest.mock import Mock
+        for failure in ("shot","tap"):
+            with self.subTest(failure=failure):
+                dev = Mock()
+                dev.name = "adb"
+                screen = np.zeros((200,100,3),np.uint8)
+                dev.shot.side_effect = [screen]+([device.DeviceError("offline")]*6 if failure=="shot" else [screen]*3)
+                dev.tap.side_effect = device.DeviceError("offline")
+                stop = Mock()
+                stop.wait.return_value = False
+                try:
+                    with patch("sys.argv",["main.py"]), patch.object(main,"pick_backend",return_value=dev), patch.object(main,"find_reward",return_value=("green",(1,2,3,4,1))), patch.object(main,"save_shot"):
+                        self.assertIs(main.main(stop),False)
+                        self.assertEqual(dev.tap.call_count,0 if failure=="shot" else 3)
+                        dev.restore_screen.assert_called_once()
+                        if failure=="shot":
+                            self.assertEqual([c.args[0] for c in stop.wait.call_args_list if c.args[0]],[1,2,4,8,15])
+                finally:
+                    main.pause = main.time.sleep
+                    device.serial = None
