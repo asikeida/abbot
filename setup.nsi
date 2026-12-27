@@ -1,15 +1,15 @@
 ﻿Unicode true
 Name "汽水畅行助手"
-OutFile "release/汽水畅行助手-2.1.3-Setup-x64.exe"
+OutFile "release/汽水畅行助手-2.1.4-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\abbot"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 !define MUI_ICON "app\abbot.ico"
 !define MUI_UNICON "app\abbot.ico"
-VIProductVersion "2.1.3.0"
+VIProductVersion "2.1.4.0"
 VIAddVersionKey "ProductName" "汽水畅行助手"
 VIAddVersionKey "FileDescription" "汽水畅行助手安装程序"
-VIAddVersionKey "FileVersion" "2.1.3"
+VIAddVersionKey "FileVersion" "2.1.4"
 VIAddVersionKey "LegalCopyright" "汽水畅行助手"
 !include "MUI2.nsh"
 !include "x64.nsh"
@@ -40,7 +40,7 @@ WriteUninstaller "$INSTDIR\Uninstall.exe"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayName" "汽水畅行助手"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayIcon" "$INSTDIR\runtime\abbot.ico"
-WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayVersion" "2.1.3"
+WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "DisplayVersion" "2.1.4"
 WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "InstallLocation" "$INSTDIR"
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "NoModify" 1
 WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\abbot" "NoRepair" 1

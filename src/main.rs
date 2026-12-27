@@ -1,6 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod ai;
 mod device;
+#[cfg(windows)]
+mod usb;
 mod incident;
 mod vision;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -95,14 +97,21 @@ async fn run(
             let root=app.path().app_local_data_dir().map_err(|e|e.to_string())?.join("failures");
             return Ok(json!(incident::save(&root,epoch,&name)?));
         }
-        if op == "devices" || op == "switch_usb" {
-            return Ok(json!(device::devices(op == "switch_usb")?));
+        if op == "connection" {return Ok(json!(device::list_devices()?));}
+        if op == "devices" {
+            #[cfg(windows)]
+            let (rows,hint)=usb::discover(&app.path().app_local_data_dir().map_err(|e|e.to_string())?,epoch)?;
+            #[cfg(not(windows))]
+            let (rows,hint)=(device::list_devices()?,"");
+            return Ok(json!({"rows":rows,"hint":hint}));
         }
         if id.is_empty() {
             return Err("请选择设备".into());
         }
         if op == "preview" {
             let img=device::capture(&id)?;
+            #[cfg(windows)]
+            if let Ok(dir)=app.path().app_local_data_dir(){usb::remember(&dir,epoch);}
             let (w,h)=img.dimensions();
             return Ok(json!({"src":preview(&img),"w":w,"h":h}));
         }

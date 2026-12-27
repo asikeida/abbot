@@ -126,13 +126,46 @@ async function library(clear = false) {
     log("无法读取学习记录", String(e));
   }
 }
-async function poll(switchUsb = false) {
-  if (checking || running.value || busy.value) return;
+let transport = "",
+  failures = 0,
+  retryAt = 0;
+const token = (row: string) => row.match(/transport_id:(\S+)/)?.[1] ?? "";
+async function poll() {
+  if (checking || busy.value) return;
+  if (running.value) {
+    checking = true;
+    const session = epoch;
+    try {
+      const rows: string[] = await run("connection");
+      if (session !== epoch || !running.value) return;
+      if (
+        !rows.some((r) => {
+          const [serial, state] = r.split(/\s+/);
+          return (
+            serial === id.value && state === "device" && token(r) === transport
+          );
+        })
+      ) {
+        frame.value = null;
+        await stop("手机连接中断或已重新连接，请检查 USB 数据线和调试授权");
+      }
+    } catch {
+      if (session === epoch && running.value) {
+        frame.value = null;
+        await stop("ADB 连接异常，请检查手机连接");
+      }
+    } finally {
+      checking = false;
+    }
+    return;
+  }
+  if (Date.now() < retryAt) return;
   checking = true;
   const e = epoch;
   const stale = () => running.value || busy.value || epoch !== e;
   try {
-    const rows: string[] = await run(switchUsb ? "switch_usb" : "devices");
+    const { rows, hint }: { rows: string[]; hint: string } =
+      await run("devices");
     if (stale()) return;
     const devices = rows.filter((row) => row.split(/\s+/)[1] === "device");
     const row =
@@ -142,7 +175,7 @@ async function poll(switchUsb = false) {
         ? "请在手机上允许 USB 调试"
         : rows.length
           ? "设备离线"
-          : "等待连接";
+          : hint || "等待连接";
       if (status.value !== reason) log(reason);
       status.value = reason;
       id.value = "";
@@ -152,26 +185,29 @@ async function poll(switchUsb = false) {
       return;
     }
     const serial = row.split(/\s+/)[0];
-    if (id.value !== serial) {
+    if (id.value !== serial || token(row) !== transport) {
+      transport = token(row);
       id.value = serial;
       model.value = (
         row.match(/model:(\S+)/)?.[1] || "Android 手机"
       ).replaceAll("_", " ");
       frame.value = null;
       templates.value = 0;
-      status.value = "已连接";
-      log("手机已连接", model.value);
+      status.value = "正在读取手机画面";
       await library();
     }
     if (stale()) return;
     const preview = await run("preview");
     if (!stale()) {
+      if (!frame.value) log("手机已连接", model.value);
+      failures = 0;
       frame.value = preview;
       if (status.value !== "任务已暂停") status.value = "已连接";
     }
   } catch (e) {
     if (!stale()) {
-      const msg = String(e);
+      retryAt = Date.now() + 1000 * 2 ** Math.min(++failures, 3);
+      const msg = "正在重连 · " + String(e);
       if (status.value !== msg) log(msg);
       status.value = msg;
       frame.value = null;
@@ -283,7 +319,8 @@ function schedule(ms = 1600) {
 }
 
 async function start() {
-  if (running.value || busy.value || !id.value || !ready.value) return;
+  if (running.value || busy.value || !id.value || !frame.value || !ready.value)
+    return;
   busy.value = true;
   try {
     epoch = await invoke("reset");
@@ -404,7 +441,7 @@ async function scan() {
   } catch (err) {
     if (e != epoch || !running.value) return;
     log(err);
-    if (/前台|竖屏/.test(String(err))) return stop(String(err));
+    if (/前台|竖屏|ADB|连接中断/.test(String(err))) return stop(String(err));
     if (cloud) {
       next = Date.now() + 30000;
       calls.value++;
@@ -557,13 +594,6 @@ onMounted(async () => {
               <p>
                 {{ id ? "请解锁手机并保持竖屏" : "连接 USB 数据线并允许调试" }}
               </p>
-              <button
-                v-if="!id && !running"
-                @click="poll(true)"
-                title="设备列表为空时切换 USB 模式并重启 ADB"
-              >
-                连接失败？切换 USB 模式
-              </button>
             </div>
           </div>
         </article>
@@ -604,7 +634,7 @@ onMounted(async () => {
               <button
                 id="start"
                 :class="running ? 'danger' : 'primary'"
-                :disabled="busy || !id || !ready"
+                :disabled="busy || (!running && (!id || !frame || !ready))"
                 @click="running ? stop('任务已停止', false) : start()"
               >
                 <Square v-if="running" /><Play v-else />{{
@@ -761,7 +791,7 @@ onMounted(async () => {
                   ? "请先停止任务再调整设置"
                   : "密钥需单独保存，其他设置自动保存"
             }}
-            · 汽水畅行助手 2.1.3</small
+            · 汽水畅行助手 2.1.4</small
           >
         </template>
         <div v-else-if="modal === '日志详情'" class="logs more">

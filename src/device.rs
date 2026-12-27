@@ -6,71 +6,24 @@ use std::{
     time::{Duration, Instant},
 };
 #[cfg(windows)]
-static LIBUSB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub(crate) static LIBUSB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-fn list_with_retry(
-    switch: bool,
-    mut list: impl FnMut() -> Result<Vec<String>, String>,
-    restart: impl FnOnce() -> Result<(), String>,
-) -> Result<Vec<String>, String> {
-    let rows = list()?;
-    // Unauthorized and offline devices also belong to the shared server.
-    if !switch || !rows.is_empty() {
-        return Ok(rows);
-    }
-    restart()?;
-    list()
-}
-
-pub fn devices(switch: bool) -> Result<Vec<String>, String> {
-    list_with_retry(
-        switch,
-        || {
-            Ok(String::from_utf8_lossy(&adb("", &["devices", "-l"])?)
-                .lines()
-                .skip(1)
-                .filter(|l| !l.trim().is_empty())
-                .map(str::to_owned)
-                .collect())
-        },
-        switch_backend,
-    )
-}
-
-#[cfg(windows)]
-fn switch_backend() -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    if [
-        "ADB_SERVER_SOCKET",
-        "ANDROID_ADB_SERVER_ADDRESS",
-        "ANDROID_ADB_SERVER_PORT",
-        "ADB_LIBUSB",
-    ]
-    .iter()
-    .any(|k| std::env::var_os(k).is_some())
+pub fn list_devices() -> Result<Vec<String>, String> {
+    let bytes = adb("", &["devices", "-l"])?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines = text.lines();
+    if !lines
+        .next()
+        .is_some_and(|s| s.trim() == "List of devices attached")
     {
-        return Err("检测到自定义 ADB 配置，未重启服务".into());
+        return Err("ADB 返回的设备列表无效".into());
     }
-    let status = adb("", &["server-status"])?;
-    let use_libusb = match String::from_utf8_lossy(&status)
-        .lines()
-        .find_map(|s| s.strip_prefix("usb_backend: "))
-    {
-        Some("LIBADBUSB") => true,
-        Some("LIBUSB") => false,
-        _ => return Err("无法识别 ADB USB 后端，未重启服务".into()),
-    };
-    adb("", &["kill-server"])?;
-    LIBUSB.store(use_libusb, Ordering::SeqCst);
-    adb("", &["start-server"])?;
-    Ok(())
+    Ok(lines
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect())
 }
-
-#[cfg(not(windows))]
-fn switch_backend() -> Result<(), String> {
-    Err("仅 Windows 支持切换 USB 后端".into())
-}
-
 pub fn adb(id: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let bin = std::env::current_exe()
         .unwrap()
@@ -89,8 +42,11 @@ pub fn adb(id: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     if !id.is_empty() {
         cmd.args(["-s", id]);
     }
+    cmd.args(args);
+    run_command(cmd, Duration::from_secs(10))
+}
+pub(crate) fn run_command(mut cmd: Command, timeout: Duration) -> Result<Vec<u8>, String> {
     let mut child = cmd
-        .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -108,7 +64,7 @@ pub fn adb(id: &str, args: &[&str]) -> Result<Vec<u8>, String> {
             }
             return reader.join().unwrap().map_err(|e| e.to_string());
         }
-        if start.elapsed() > Duration::from_secs(10) {
+        if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
             return Err("ADB 超时".into());
@@ -123,39 +79,10 @@ mod tests {
     #[test]
     #[ignore = "requires an authorized Android device and adb on PATH"]
     fn connected_phone() {
-        let rows = devices(false).unwrap();
+        let rows = list_devices().unwrap();
         assert!(rows
             .iter()
             .any(|row| row.split_whitespace().nth(1) == Some("device")));
-    }
-
-    #[test]
-    fn preserve_existing_connections() {
-        for state in ["device", "offline", "unauthorized"] {
-            let rows = list_with_retry(true, || Ok(vec![state.into()]), || panic!()).unwrap();
-            assert_eq!(rows, [state]);
-        }
-        assert!(list_with_retry(false, || Ok(vec![]), || panic!())
-            .unwrap()
-            .is_empty());
-        assert!(list_with_retry(true, || Err("timeout".into()), || panic!()).is_err());
-    }
-
-    #[test]
-    fn retry_once_when_empty() {
-        let mut replies = [vec![], vec!["serial device".into()]].into_iter();
-        let mut restarted = false;
-        let rows = list_with_retry(
-            true,
-            || Ok(replies.next().unwrap()),
-            || {
-                restarted = true;
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert!(restarted);
-        assert_eq!(rows, ["serial device"]);
     }
 }
 pub fn shot(id: &str) -> Result<GrayImage, String> {
