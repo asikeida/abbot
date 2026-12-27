@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod ai;
 mod device;
+mod incident;
 mod vision;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use device::{adb, package, shot};
@@ -67,7 +68,9 @@ fn files(dir: &PathBuf) -> Vec<PathBuf> {
 fn reset() -> u64 {
     ACTIVE.store(false, Ordering::SeqCst);
     *LAST.lock().unwrap() = None;
-    EPOCH.fetch_add(1, Ordering::SeqCst) + 1
+    let previous=EPOCH.fetch_add(1, Ordering::SeqCst);
+    incident::clear(previous);
+    previous+1
 }
 fn check(epoch: u64) -> Result<(), String> {
     if epoch != EPOCH.load(Ordering::SeqCst) {
@@ -88,6 +91,10 @@ async fn run(
 ) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         check(epoch)?;
+        if op=="save_failure"{
+            let root=app.path().app_local_data_dir().map_err(|e|e.to_string())?.join("failures");
+            return Ok(json!(incident::save(&root,epoch,&name)?));
+        }
         if op == "devices" || op == "switch_usb" {
             return Ok(json!(device::devices(op == "switch_usb")?));
         }
@@ -163,22 +170,23 @@ async fn run(
             // A successful ADB command counts even when subsequent verification fails.
             let counted=f.hit.action=="reward";
             let outcome=(||->Result<Value,String>{
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-            let after = shot(&id)?;
-            check(epoch)?;
-            let (after_pkg,still_live)=device::focus(&id)?;
-            if after.dimensions() != img.dimensions() || after_pkg != pkg {
-                return Err("前台应用或屏幕尺寸已改变，已暂停".into());
-            }
-            if live {
-                if still_live {return Err("直播间仍未退出，请检查手机画面".into())}
-                return Ok(json!("已退出直播间"));
-            }
-            if f.hit.action=="home" {
-                return Ok(json!("已点击免费听，等待页面加载"));
-            }
-            if !vision::success_dismissed(&img,&after,&f.hit) && change(&part(&img), &part(&after)) < 0.18 {
-                return Ok(json!("点击效果未确认"));
+            for (i,delay) in [1500,1200,1600].into_iter().enumerate() {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                check(epoch)?;
+                let after=shot(&id)?;
+                let (after_pkg,still_live)=device::focus(&id)?;
+                check(epoch)?;
+                if after.dimensions()!=img.dimensions() || after_pkg!=pkg {
+                    return Err("前台应用或屏幕尺寸已改变，已暂停".into());
+                }
+                if live && !still_live {return Ok(json!("已退出直播间"))}
+                if f.hit.action=="home" {return Ok(json!("已点击免费听，等待页面加载"))}
+                if !live && (vision::success_dismissed(&img,&after,&f.hit) || change(&part(&img), &part(&after))>=0.18) {break}
+                if i==2 {
+                    incident::failed(epoch,&img,&after,&f.hit);
+                    if live{return Err("直播间仍未退出，请检查手机画面".into())}
+                    return Ok(json!("点击效果未确认"));
+                }
             }
             let mut message = String::from("已点击，目标区域已变化");
             if let Some(p)=f.candidate.filter(|_|cloud) {
@@ -206,7 +214,10 @@ async fn run(
             Ok(json!(message))
             })();
             return Ok(match outcome {
-                Ok(message)=>json!({"message":message,"counted":counted}),
+                Ok(message)=>{
+                    if message!="点击效果未确认"{incident::clear(epoch);}
+                    json!({"message":message,"counted":counted})
+                },
                 Err(error)=>json!({"error":error,"counted":counted}),
             });
         }
@@ -217,7 +228,7 @@ async fn run(
             return Ok(json!({"src":src,"w":w,"h":h,"wait":wait}));
         }
         let review = op == "review";
-        let local = if live {vision::live_exit(&img)} else if review { None } else { vision::locate(&img, &vision::builtin()).or_else(||vision::home(&img)) };
+        let local = if live {vision::live_exit(&img)} else { vision::locate(&img, &vision::builtin()).or_else(||vision::home(&img)) };
         if live && local.is_none(){
             check(epoch)?;
             *LAST.lock().unwrap()=None;
@@ -251,6 +262,8 @@ async fn run(
             }
         }
         let mut used = false;
+        let mut agreed=false;
+        let current=if review && !live {hit.take()}else{None};
         let mut hash = DefaultHasher::new();
         resize(&img, 10, 15, Triangle)
             .iter()
@@ -261,6 +274,7 @@ async fn run(
             if package(&id)?!=pkg{return Err("前台应用已变化".into())}
             used = true;
             let gray=jpeg(&image::DynamicImage::ImageLuma8(resize(&img,540,540*h/w,Triangle)));
+            incident::reviewed(epoch,&img,None);
             hit = ai::request(Some(&gray))?.and_then(|mut v| {
                 let [x, y, a, b] = v.rect;
                 v.rect = [x * w / 1000, y * h / 1000, a * w / 1000, b * h / 1000];
@@ -268,13 +282,22 @@ async fn run(
             });
         }
         check(epoch)?;
-        let result = json!({"src":src,"w":w,"h":h,"hit":hit,"used":used,"confirm":used||candidate.is_some()||learned_close,"code":code});
+        if used {
+            incident::reviewed(epoch,&img,hit.as_ref());
+            if let (Some(local),Some(suggestion))=(current,hit.as_ref()){
+                if matches!(local.action.as_str(),"close"|"reward") && incident::agrees(epoch,&local,suggestion){
+                    agreed=true;
+                    hit=Some(local);
+                }
+            }
+        }
+        let result = json!({"src":src,"w":w,"h":h,"hit":hit,"used":used,"agreed":agreed,"confirm":(used&&!agreed)||candidate.is_some()||learned_close,"code":code});
         *LAST.lock().unwrap() = hit.map(|hit| Frame {
             id,
             pkg,
             image: img,
             hit,
-            ai: used,
+            ai: used && !agreed,
             candidate,
             at: Instant::now(),
         });

@@ -95,12 +95,7 @@ watch([ai, learn, limit, cap], () => {
 });
 const hit = computed(() => frame.value?.hit);
 let review = false;
-const rejected: number[][] = [];
-function overlapsRejected([x, y, w, h]: number[]) {
-  return rejected.some(
-    ([a, b, c, d]) => x < a + c && a < x + w && y < b + d && b < y + h,
-  );
-}
+let unconfirmed = 0;
 const area = computed(() => {
   let { w, h } = frame.value,
     [x, y, a, b] = hit.value.rect;
@@ -262,6 +257,14 @@ async function stop(reason = "已停止", notify = true) {
   busy.value = true;
   log(reason);
   try {
+    if (notify) {
+      try {
+        const path = await run("save_failure", false, reason);
+        if (path) log("故障截图已保存到本机", path);
+      } catch (err) {
+        log("故障截图保存失败", String(err));
+      }
+    }
     epoch = await invoke("reset");
   } finally {
     if (notify) {
@@ -295,7 +298,7 @@ async function start() {
       waiting =
         0;
     review = false;
-    rejected.length = 0;
+    unconfirmed = 0;
     code = "";
     status.value = "正在启动";
     log("正在打开汽水音乐");
@@ -378,13 +381,8 @@ async function scan() {
       return;
     }
     miss = 0;
-    if (overlapsRejected(hit.value.rect)) {
-      if (f.used || review) return stop("AI 建议与本次失败区域重叠，已暂停");
-      review = true;
-      log("跳过本次任务中点击无效的位置，重新复核");
-      schedule();
-      return;
-    }
+    if (f.agreed) log("AI 与本地一致，复查后最后重试一次");
+    else if (review && f.used) log("AI 建议有差异，请人工确认");
     review = false;
     log(
       "已识别" + actions[hit.value.action],
@@ -449,13 +447,19 @@ async function tap() {
     }
     if (result.message === "点击效果未确认") {
       log(result.message);
-      rejected.push([...hit.value.rect]);
-      if (rejected.length >= 2) return stop("两次点击效果未确认，已暂停");
-      review = true;
-      log("已排除失败区域，准备重新截图复核");
-      schedule(300);
+      unconfirmed++;
+      if (unconfirmed >= 3) return stop("三次点击效果未确认，已暂停");
+      if (unconfirmed === 1) {
+        log("等待页面响应，重新识别后再试");
+        schedule(2000);
+      } else {
+        review = true;
+        log("连续两次点击未确认，准备 AI 复核");
+        schedule(900);
+      }
       return;
     }
+    unconfirmed = 0;
     waiting = 0;
     const action = hit.value.action;
     if (action === "home") {
@@ -666,7 +670,7 @@ onMounted(async () => {
           <div class="line">
             <label for="ai"
               >AI 辅助识别<small
-                >未匹配或点击未确认时，发送缩小的整屏截图至
+                >连续三次未识别或两次点击未确认时，发送缩小的整屏截图至
                 DeepSeek，可能产生费用。</small
               ></label
             ><input
@@ -757,10 +761,13 @@ onMounted(async () => {
                   ? "请先停止任务再调整设置"
                   : "密钥需单独保存，其他设置自动保存"
             }}
-            · 汽水畅行助手 2.1.2</small
+            · 汽水畅行助手 2.1.3</small
           >
         </template>
         <div v-else-if="modal === '日志详情'" class="logs more">
+          <small
+            >点击失败导致暂停时，截图仅保存在本机，最多保留最近 10 次。</small
+          >
           <div class="entry" v-for="(l, i) in logs" :key="i">
             <time>{{ l.time }}</time><span
               >{{ l.msg }}<small>{{ l.detail }}</small></span

@@ -1,6 +1,6 @@
 {
   "productName": "汽水畅行助手",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "identifier": "app.abbot.desktop",
   "build": { "frontendDist": "dist" },
   "app": {
