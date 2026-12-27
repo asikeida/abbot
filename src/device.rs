@@ -173,12 +173,23 @@ pub fn capture(id: &str) -> Result<image::DynamicImage, String> {
     Ok(pic)
 }
 pub fn package(id: &str) -> Result<String, String> {
+    focus(id).map(|(pkg, _)| pkg)
+}
+pub fn focus(id: &str) -> Result<(String, bool), String> {
     let data = adb(id, &["shell", "dumpsys", "window"])?;
     let text = String::from_utf8_lossy(&data);
     text.lines()
         .filter(|l| l.contains("mCurrentFocus="))
         .flat_map(|l| l.split_whitespace())
-        .find_map(|v| v.split_once('/').map(|p| p.0.to_string()))
-        .filter(|s| s.contains('.'))
+        .filter_map(|v| v.split_once('/'))
+        .find(|(pkg, _)| pkg.contains('.'))
+        .map(|(pkg, activity)| {
+            (
+                pkg.to_owned(),
+                activity
+                    .trim_end_matches('}')
+                    .ends_with(".LunaDefaultLivePlayerActivity"),
+            )
+        })
         .ok_or("未识别前台应用，请打开任务页面".into())
 }

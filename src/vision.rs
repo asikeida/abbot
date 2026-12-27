@@ -129,6 +129,7 @@ pub fn locate(s: &GrayImage, templates: &[(&str, GrayImage)]) -> Option<Hit> {
         }
         let (l, r, b) = match *action {
             "home" => (190, h * 68 / 100, h * 93 / 100),
+            "live_exit" => (305, h * 4 / 100, h * 13 / 100),
             "discover" => (0, h * 87 / 100, h),
             "mode" => (0, 0, h / 6),
             "reward" => (0, h / 3, h * 82 / 100),
@@ -159,7 +160,7 @@ pub fn locate(s: &GrayImage, templates: &[(&str, GrayImage)]) -> Option<Hit> {
                     continue;
                 }
                 for x in l..=right - w {
-                    if !matches!(*action, "mode" | "discover")
+                    if !matches!(*action, "mode" | "discover" | "live_exit")
                         && corr(&im, &small, x, y, (w / 14).clamp(3, 6) as usize) < 0.65
                     {
                         continue;
@@ -220,7 +221,37 @@ pub fn home(s: &GrayImage) -> Option<Hit> {
 pub fn success(s: &GrayImage) -> Option<Hit> {
     locate(s, &builtin()[4..5])
 }
-pub fn completed(before: &GrayImage, after: &GrayImage, target: &Hit) -> bool {
+pub fn live_exit(s: &GrayImage) -> Option<Hit> {
+    let icon = image::load_from_memory(include_bytes!("../templates/live_exit.png"))
+        .unwrap()
+        .into_luma8();
+    locate(s, &[("live_exit", icon)])
+}
+#[test]
+#[ignore = "set ABBOT_LIVE to the live room screenshot"]
+fn live_photo() {
+    let s = image::open(std::env::var("ABBOT_LIVE").unwrap())
+        .unwrap()
+        .into_luma8();
+    assert!(blocked(&s).is_none());
+    let hit = live_exit(&s).unwrap();
+    eprintln!("{hit:?}");
+    let [x, y, w, h] = hit.rect;
+    assert!((x + w / 2).abs_diff(1014) < 6 && (y + h / 2).abs_diff(192) < 6);
+    assert!(verify(&s, &s, &hit));
+}
+#[test]
+fn live_icon_requires_top_right() {
+    let mut s = GrayImage::new(1080, 2400);
+    let icon = image::load_from_memory(include_bytes!("../templates/live_exit.png"))
+        .unwrap()
+        .into_luma8();
+    image::imageops::replace(&mut s, &icon, 200, 1100);
+    assert!(live_exit(&s).is_none());
+    image::imageops::replace(&mut s, &icon, 990, 168);
+    assert_eq!(live_exit(&s).unwrap().action, "live_exit");
+}
+pub fn success_dismissed(before: &GrayImage, after: &GrayImage, target: &Hit) -> bool {
     if target.action != "close" || before.dimensions() != after.dimensions() {
         return false;
     }
@@ -336,6 +367,13 @@ pub fn verify(s: &GrayImage, previous: &GrayImage, target: &Hit) -> bool {
     if target.action == "home" && home(s).is_none() {
         return false;
     }
+    if target.action == "live_exit" {
+        // The video behind the icon changes continuously.
+        return live_exit(s).is_some_and(|hit| {
+            let [l, t, a, b] = hit.rect;
+            (x + w / 2).abs_diff(l + a / 2) <= w / 5 && (y + h / 2).abs_diff(t + b / 2) <= h / 5
+        });
+    }
     let part = |i: &GrayImage| image::imageops::crop_imm(i, x, y, w, h).to_image();
     if change(&part(s), &part(previous)) > 0.035 {
         return false;
@@ -404,10 +442,10 @@ fn preview_sample() {
     let label = locate(&img, &builtin()).unwrap();
     eprintln!("{label:?}");
     let hit = adjacent_close(&img, &label).unwrap();
-    assert!(!completed(&img, &img, &hit));
+    assert!(!success_dismissed(&img, &img, &hit));
     let blank = GrayImage::new(1080, 2400);
-    assert!(completed(&img, &blank, &hit));
-    assert!(!completed(&blank, &img, &hit));
+    assert!(success_dismissed(&img, &blank, &hit));
+    assert!(!success_dismissed(&blank, &img, &hit));
     eprintln!("{hit:?}");
     let [x, y, w, h] = hit.rect;
     assert!((x + w / 2).abs_diff(981) < 10 && (y + h / 2).abs_diff(140) < 10);

@@ -125,7 +125,8 @@ async fn run(
             if op=="clear" {for p in files(&dir){std::fs::remove_file(p).map_err(|e|e.to_string())?;}}
             return Ok(json!(files(&dir).len()));
         }
-        if package(&id)? != pkg {
+        let (foreground,live)=device::focus(&id)?;
+        if foreground != pkg {
             return Err("前台应用变化，已暂停".into());
         }
         let screen = device::capture(&id)?;
@@ -145,7 +146,7 @@ async fn run(
             if !vision::verify(&img,&f.image,&f.hit){
                 return Ok(json!("页面变化或仍在等待，取消点击"));
             }
-            if package(&id)? != pkg {
+            if live != (f.hit.action=="live_exit") || device::focus(&id)? != (pkg.clone(),live) {
                 return Err("前台应用变化".into());
             }
             check(epoch)?;
@@ -159,17 +160,24 @@ async fn run(
                     &(y + b / 2).to_string(),
                 ],
             )?;
+            // A successful ADB command counts even when subsequent verification fails.
+            let counted=f.hit.action=="reward";
+            let outcome=(||->Result<Value,String>{
             std::thread::sleep(std::time::Duration::from_millis(1500));
             let after = shot(&id)?;
             check(epoch)?;
-            if after.dimensions() != img.dimensions() || package(&id)? != pkg {
+            let (after_pkg,still_live)=device::focus(&id)?;
+            if after.dimensions() != img.dimensions() || after_pkg != pkg {
                 return Err("前台应用或屏幕尺寸已改变，已暂停".into());
             }
-            if f.hit.action=="home" {
-                return Ok(json!({"message":"已点击免费听入口","completed":false}));
+            if live {
+                if still_live {return Err("直播间仍未退出，请检查手机画面".into())}
+                return Ok(json!("已退出直播间"));
             }
-            let completed=vision::completed(&img,&after,&f.hit);
-            if !completed && change(&part(&img), &part(&after)) < 0.18 {
+            if f.hit.action=="home" {
+                return Ok(json!("已点击免费听，等待页面加载"));
+            }
+            if !vision::success_dismissed(&img,&after,&f.hit) && change(&part(&img), &part(&after)) < 0.18 {
                 return Ok(json!("点击效果未确认"));
             }
             let mut message = String::from("已点击，目标区域已变化");
@@ -195,7 +203,12 @@ async fn run(
             } else if f.ai && cloud {
                 message.push_str("，模板库已满，未保存");
             }
-            return Ok(json!({"message":message,"completed":completed}));
+            Ok(json!(message))
+            })();
+            return Ok(match outcome {
+                Ok(message)=>json!({"message":message,"counted":counted}),
+                Err(error)=>json!({"error":error,"counted":counted}),
+            });
         }
         let src = preview(&screen);
         if let Some(wait)=vision::blocked(&img){
@@ -204,7 +217,12 @@ async fn run(
             return Ok(json!({"src":src,"w":w,"h":h,"wait":wait}));
         }
         let review = op == "review";
-        let local = if review { None } else { vision::locate(&img, &vision::builtin()).or_else(||vision::home(&img)) };
+        let local = if live {vision::live_exit(&img)} else if review { None } else { vision::locate(&img, &vision::builtin()).or_else(||vision::home(&img)) };
+        if live && local.is_none(){
+            check(epoch)?;
+            *LAST.lock().unwrap()=None;
+            return Ok(json!({"src":src,"w":w,"h":h,"wait":"live"}));
+        }
         let mut hit = local.and_then(|label| {
             if label.action == "claim" { vision::adjacent_close(&img, &label) } else { Some(label) }
         });

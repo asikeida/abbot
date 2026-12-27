@@ -50,6 +50,7 @@ const actions: Record<string, string> = {
   reward: "领取奖励",
   close: "关闭广告",
   home: "免费听入口",
+  live_exit: "直播间退出按钮",
 };
 let started = 0,
   homeAttempts = 0,
@@ -340,12 +341,18 @@ async function scan() {
 
     fails = 0;
     if (f.wait) {
-      const label = f.wait === "loading" ? "数据加载中" : "广告倒计时中";
+      const label =
+        f.wait === "live"
+          ? "等待直播间退出按钮"
+          : f.wait === "loading"
+            ? "数据加载中"
+            : "广告倒计时中";
       if (status.value !== label) log(label);
       status.value = label;
       miss = 0;
       {
-        if (++waiting > 55) return stop("等待超时，请检查手机");
+        if (++waiting > (f.wait === "live" ? 6 : 55))
+          return stop("等待超时，请检查手机");
         schedule();
       }
       return;
@@ -424,8 +431,24 @@ async function tap() {
     const result = await run("tap", ai.value && learn.value);
     if (e != epoch) return;
     marked.value = false;
-    if (typeof result === "string") log(result);
-    if (result === "点击效果未确认") {
+    if (typeof result === "string") {
+      log(result);
+      if (++waiting >= 20) return stop("长时间未确认目标");
+      schedule();
+      return;
+    }
+    if (result.counted) {
+      homeAttempts = 0;
+      clicks.value++;
+      log("已点击领取奖励", result.message || result.error);
+    }
+    if (result.error) return stop(result.error);
+    if (limit.value && clicks.value >= limit.value) {
+      if (result.message === "点击效果未确认") log("点击效果未确认");
+      return stop("已达完成次数上限", false);
+    }
+    if (result.message === "点击效果未确认") {
+      log(result.message);
       rejected.push([...hit.value.rect]);
       if (rejected.length >= 2) return stop("两次点击效果未确认，已暂停");
       review = true;
@@ -433,32 +456,21 @@ async function tap() {
       schedule(300);
       return;
     }
-    if (typeof result !== "string") {
-      const action = hit.value.action;
-      if (action === "home") {
-        homeAttempts++;
-        log("已点击免费听，等待页面加载");
-        schedule(3200);
-        return;
-      }
+    waiting = 0;
+    const action = hit.value.action;
+    if (action === "home") {
+      homeAttempts++;
+      log(result.message);
+      schedule(3200);
+      return;
+    }
+    if (!result.counted)
       log(
-        result.completed
-          ? "已完成一次领取"
-          : action === "reward"
-            ? "已点击领取奖励"
-            : "已点击关闭按钮",
+        action === "live_exit" ? "已退出直播间" : "已点击关闭按钮",
         result.message,
       );
-      if (result.completed) {
-        homeAttempts = 0;
-        clicks.value++;
-      }
-      waiting = 0;
-      await library();
-      if (e !== epoch || !running.value) return;
-      if (limit.value && clicks.value >= limit.value)
-        return stop("已达完成次数上限", false);
-    } else if (++waiting >= 20) return stop("长时间未确认目标");
+    await library();
+    if (e !== epoch || !running.value) return;
     schedule();
   } catch (err) {
     if (e == epoch && running.value) {
@@ -570,7 +582,7 @@ onMounted(async () => {
             </div>
             <div class="stats">
               <div
-                title="识别到领取成功，点击右侧叉号后成功提示消失，且未出现加载或倒计时，计为一次。实际权益以汽水音乐为准。"
+                title="每次成功发送“领取奖励”点击指令计一次，不代表时长到账。"
               >
                 已完成次数<b>{{ clicks }}</b>
               </div>
@@ -640,7 +652,7 @@ onMounted(async () => {
           <div class="line">
             <label for="limit"
               >完成次数上限<small
-                >0 表示不限，导航和普通关闭不计数</small
+                >0 表示不限，只统计点击“领取奖励”</small
               ></label
             ><input
               v-model.number="limit"
@@ -745,7 +757,7 @@ onMounted(async () => {
                   ? "请先停止任务再调整设置"
                   : "密钥需单独保存，其他设置自动保存"
             }}
-            · 汽水畅行助手 2.1.1</small
+            · 汽水畅行助手 2.1.2</small
           >
         </template>
         <div v-else-if="modal === '日志详情'" class="logs more">
